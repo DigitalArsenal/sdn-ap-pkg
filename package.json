@@ -1,0 +1,60 @@
+{
+  "name": "@spacedatanetwork/sdn-ap",
+  "version": "0.2.43",
+  "description": "The Space Data Network propagator bundle: SGP4, SGP4XP and FFM (the full force model), the element-sync module and a ready harness. Install it and current element sets show up on their own, cached for 7 days, in a browser, Node or WasmEdge.",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "author": "Edgesource Corporation",
+  "homepage": "https://digitalarsenal.github.io/sdn-ap/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DigitalArsenal/sdn-ap-pkg.git"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "bin": {
+    "sdn-ap-history": "./bin/sdn-ap-history.mjs",
+    "sdn-ap-study": "./bin/sdn-ap-study.mjs"
+  },
+  "exports": {
+    ".": {
+      "browser": "./src/browser.mjs",
+      "default": "./src/node.mjs"
+    },
+    "./node": "./src/node.mjs",
+    "./browser": "./src/browser.mjs",
+    "./core": "./src/core.mjs",
+    "./ffm": "./src/ffm.mjs",
+    "./history": "./src/history.mjs",
+    "./seed-server": "./src/seed-server.mjs",
+    "./study": "./src/study.mjs",
+    "./wasm/sdn-ap.wasm": "./wasm/sdn-ap.wasm",
+    "./wasm/sdn-element-sync.wasm": "./wasm/sdn-element-sync.wasm",
+    "./wasm/ffm.wasm": "./wasm/ffm.wasm",
+    "./LICENSE": "./LICENSE",
+    "./NOTICE": "./NOTICE",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin",
+    "src",
+    "vendor",
+    "wasm",
+    "LICENSE",
+    "NOTICE",
+    "README.md"
+  ],
+  "scripts": {
+    "e2e": "node test/package.e2e.mjs"
+  },
+  "dependencies": {
+    "flatbuffers": "25.9.23",
+    "space-data-module-sdk": "0.10.4",
+    "spacedatastandards.org": "1.321.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "overrides": {
+    "hd-wallet-wasm": "2.1.2"
+  }
+}

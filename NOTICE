@@ -1,0 +1,18 @@
+Copyright 2026 Edgesource Corporation
+
+Licensed under the PolyForm Noncommercial License 1.0.0 (LICENSE): free for any noncommercial
+purpose; commercial use needs a license from Edgesource Corporation (tj@edgesource.com). Versions
+released before 2026-11-08 were released under the Apache License, Version 2.0, and stay under it.
+
+Required Notice: Copyright 2026 Edgesource Corporation
+
+wasm/sdn-ap.wasm (SDN-AP) carries its own notice, wasm/sdn-ap.NOTICE: the NOTICE of propagator/sdn-ap in
+space-data-network-modules, whose paths are relative to that repository's root. The license texts it names under
+propagator/sdn-ap/LICENSES/ are in wasm/LICENSES/.
+
+wasm/ffm.wasm (FFM, the full force model) compiles in and embeds third-party material:
+- ERFA, BSD-3-Clause, derived from the IAU SOFA library (wasm/LICENSES/ERFA.txt).
+- NRLMSISE-00, J. M. Picone, A. E. Hedin and D. P. Drob (U.S. Naval Research Laboratory), in the C port of Dominik Brodowski, public domain.
+- HWM14, D. P. Drob and J. T. Emmert (U.S. Naval Research Laboratory), ported to C++; public domain, a U.S. Government work.
+- Published model data: EGM2008 (Pavlis et al. 2012), EGM96 (Lemoine et al. 1998), the FES2004 ocean-tide coefficients of the IERS Conventions (2010),
+  GRGM660PRIM (Lemoine et al. 2013), MRO120F (Konopliv et al. 2020) and the DE440 lunar libration angles (Park et al. 2021).

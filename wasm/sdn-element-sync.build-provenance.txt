@@ -1,0 +1,11 @@
+module com.digitalarsenal.data-source.sdn-element-sync
+version 0.2.2
+sha256 63c8a890499c821d044bbfa72299f3b8220c55a0424d9be00ca02b569bbc37d9
+canonical-sha256 516498ce8e6ba0745bc37d872062936d54ec3cc66681ac535fda7e282e04b8f6
+bytes 199403
+modules.repo space-data-network-modules
+modules.commit 6b71445e6c4daafaec7aca9fdbe6ef1abaa48d5f
+modules.dist data-source/sdn-element-sync/dist/isomorphic/module.wasm
+modules.distLastChangedIn cdcf74d709f74f3343e938508997d0d746910c8a
+manifest.sha256 bf2235f24ccba50c4000657bcc74d7ec6058ca59ba339bc3abf756b3ec6701f1
+sdk 0.9.12

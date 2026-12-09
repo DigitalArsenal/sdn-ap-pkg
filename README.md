@@ -1,0 +1,373 @@
+# @spacedatanetwork/sdn-ap
+
+The Space Data Network propagator bundle: three propagators in one install. **SGP4** and **SGP4XP** fly element sets
+(SGP4 sets as the `$OMM` received, SGP4XP and AP sets as `$OCM`) and come with everything they need to show current data on their own: install, call `createSdnAp()`, and today's
+element sets arrive from SDN, are kept for 7 days in whatever storage the runtime has, loaded into the module's epoch store
+and propagated by it. **FFM**, the full force model, flies a state you give it (`$OPM` or `$OEM`) under a force model you
+configure in a `$PCF`. All three run in a browser, in Node and on WasmEdge, from separate WASM modules, and SGP4 and SGP4XP
+start offline from their cache. The bundle's name is SDN-AP.
+
+PolyForm Noncommercial 1.0.0: free for non-commercial use; commercial use needs a license from Edgesource Corporation (tj@edgesource.com). Versions released before 2026-11-08 stay under Apache-2.0. © Edgesource Corporation
+
+Site: https://digitalarsenal.github.io/sdn-ap/
+
+## Install
+
+`sdn-ap` is not published as a standalone npm package. Install `@spacedatanetwork/sdn-js` (which bundles `sdn-ap` via GitHub import) or install this repository directly from GitHub:
+
+```sh
+npm install @spacedatanetwork/sdn-js
+```
+
+```js
+import { createSdnAp } from "@spacedatanetwork/sdn-js/sdn-ap";
+```
+
+Note: `@spacedatanetwork/sdn-js` itself is MIT-licensed, while the bundled `sdn-ap` module is licensed under `PolyForm-Noncommercial-1.0.0`.
+
+Or install directly from GitHub:
+
+```sh
+npm install github:DigitalArsenal/sdn-ap-pkg
+```
+
+```js
+import { createSdnAp } from "@spacedatanetwork/sdn-ap";
+```
+
+## The three propagators
+
+| Propagator | Module | Flies | Call | Output |
+| --- | --- | --- | --- | --- |
+| SGP4 | `wasm/sdn-ap.wasm` | `$OMM` element sets, theory SGP4 (ingested to `$OCM` by `ingest_omm`) | `propagate()` | one `$OEM` per series |
+| SGP4XP | `wasm/sdn-ap.wasm` | `$OCM` element sets, theory SGP4XP | `propagate()` | one `$OEM` per series |
+| FFM (Full Force Model, profile FFM-1) | `wasm/ffm.wasm` | one `$OPM` or `$OEM` state | `propagateFfm()` | one `$OEM` |
+
+A third WASM module, `wasm/sdn-element-sync.wasm`, decides which element sets the cache and SGP4 and SGP4XP hold. FFM is a
+module of its own (modules `propagator/ffm`, `com.orbpro.ffm` 2.3.3) and shares no code with the other two; it is opened on
+the first `propagateFfm()` call.
+
+## How SGP4 and SGP4XP get their data
+
+```
+                 SDN node gateway (the catalog node, or any node that holds the sets)
+                                |   GET /api/v1/peers, /peers/<id>/omm/latest, /peers/<id>/ocm/latest, /peers/<id>/pnm
+                                v
+   transport  --- $OMM and $OCM lanes + $PNV notice -->  sdn-element-sync (WASM)  <---- cache (OPFS | IndexedDB | files | memory)
+   (bytes)                                                  merge: window, expiry by epoch,             ^   window snapshot and
+                                                            de-duplication, signature gate              |   notices written back
+                                                                  |                                     |
+                    window snapshot ($OMM lane, $OCM lane) ------+-------------------------------------+
+                                                                  v
+                     SDN-AP (WASM): ingest_omm ($OMM lane -> $OCM), load_epochs ($OCM), propagate_epochs  ->  $OEM per series
+                                  seed(): the $OMM lane and the publisher's notice, served to the next peer
+```
+
+The harness moves bytes and schedules work. Which sets are kept, how they expire and which are new is decided by the
+`sdn-element-sync` module; which set answers a time, the handover blend between consecutive sets and the propagation run
+in the SDN-AP module's epoch store (SPEC 14). The cache holds the module's window snapshot, so expiry by epoch is the
+module's merge, not a sweep over stored rows.
+
+Each cycle (`sync()`): read the cache, ask the transport for the newest `$OMM` and `$OCM` datasets and their `$PNV` notice,
+run `merge` with a `$QRP` window (now minus the cache days) on both lanes, write both lanes back, then `ingest_omm` turns
+the `$OMM` lane into `$OCM` (derived at each load, never cached) and `load_epochs` replaces SDN-AP's resident store with
+both lanes under the `$PCF`'s `EPOCH_STORE` table (no `$PCF` is sent when the settings are the defaults; a configuration
+or a record the module cannot take is refused by name here: `configuration-refused INTEGRATOR`, `user-defined-parameters:1`,
+`mean-element-theory-unspecified`). Every flight call carries `$OCM` frames and at most one `$PCF`. `propagate()` calls
+`propagate_epochs` at the `$PCF`'s `OUTPUT` times (`START_TIME`, `STOP_TIME`, `STEP_SECONDS`, `FRAME`): one `$OEM` per series (object, theory, originator),
+each state from the set `SELECTION` picks or, inside a handover, the blend of two. The network is optional: with it
+down, `sync()` reports `source: "cache"` and `offline`, and the cached window is what loads and propagates.
+
+## Quick start
+
+### SGP4 and SGP4XP
+
+#### Browser
+
+```html
+<script type="module">
+  import { createSdnAp } from "@spacedatanetwork/sdn-ap/browser";
+  const sdnAp = await createSdnAp();      // OPFS, else IndexedDB, else memory
+  await sdnAp.start();                    // pulls now, then every 30 minutes
+  const ephemerides = await sdnAp.propagate();
+</script>
+```
+
+With a bundler nothing else is needed. Without one, map the bare imports (`flatbuffers`, `space-data-module-sdk/host/browser-module`,
+`spacedatastandards.org/`) to the installed files with an import map, as `test/browser.e2e.mjs` does. The page must be
+cross-origin isolated (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`): SDN-AP and FFM
+share memory between threads.
+
+To feed sets from an sdn-js node's datasync instead of a gateway, pass `transport`: any object with
+`pull() -> { omm, ocm, notices, peerId } | null`, where `omm` is a size-prefixed `$OMM` stream (the SGP4 lane), `ocm` a
+size-prefixed `$OCM` stream (the SGP4XP and AP lane), either may be null, and `notices` the `$PNV` records that came with
+them. `catalogLanes({ omm, ocm })` makes one from two single-lane transports (`gatewayTransport({ standard: "omm" })`,
+`gatewayTransport({ standard: "ocm" })`), as the default `laneTransport(gateways)` does.
+
+#### Node
+
+```js
+import { createSdnAp } from "@spacedatanetwork/sdn-ap";
+
+const sdnAp = await createSdnAp();        // cache under ~/.cache/sdn-ap
+console.log(await sdnAp.start());         // { source: "peer" | "cache", kept, added, ... }
+const ephemerides = await sdnAp.propagate();   // one $OEM FlatBuffer per series, now to now + 24 h
+await sdnAp.close();
+```
+
+The module SDK host runs the modules on Node's WebAssembly engine.
+
+#### WasmEdge
+
+```js
+import { createSdnAp } from "@spacedatanetwork/sdn-ap";
+const sdnAp = await createSdnAp({ lane: "wasmedge" });
+```
+
+```sh
+npm install github:DigitalArsenal/sdn-ap-pkg
+node examples/wasmedge.mjs https://<gateway>   # from a repository checkout
+```
+
+`lane: "wasmedge"` runs the same `.wasm` files on native WasmEdge 0.16.4 through the module SDK's wasi-threads
+runner (the node's pin). The first run builds that runner from the SDK's pinned, patched WasmEdge source (git, cmake and
+a C++ compiler; the result is cached). To use a runner you already have, set `SDM_WASMEDGE_RUNNER_BINARY`, or
+`WASMEDGE_INCLUDE_DIR` and `WASMEDGE_LIB_DIR` for a WasmEdge 0.16.4 SDK. The modules need WASI preview 1 and
+wasi-threads and make no host calls, so any host that provides those can run them. Native and browser lanes return
+identical bytes (`test/package.e2e.mjs` compares them).
+
+### FFM
+
+FFM needs no element sets and no network: give it a state and its environment.
+
+#### Node
+
+```js
+import fs from "node:fs";
+import { createSdnAp } from "@spacedatanetwork/sdn-ap";
+
+const read = (file) => new Uint8Array(fs.readFileSync(file));
+const sdnAp = await createSdnAp({ transport: null, cache: "memory",   // FFM does not use the element-set cache
+  environment: { kernel: read("de440s.bsp"), earthOrientation: read("eop.bin"), spaceWeather: read("spw.bin") } });
+const oem = await sdnAp.propagateFfm({ state: read("state.opm") });   // one $OEM: the state's epoch to + 24 h, every 600 s
+await sdnAp.close();
+```
+
+`examples/ffm.mjs` is this program with the files named on its command line.
+
+#### Browser
+
+```js
+import { createSdnAp } from "@spacedatanetwork/sdn-ap/browser";
+const get = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
+const sdnAp = await createSdnAp({ transport: null, cache: "memory",
+  environment: { kernel: await get("de440s.bsp"), earthOrientation: await get("eop.bin"), spaceWeather: await get("spw.bin") } });
+const oem = await sdnAp.propagateFfm({ state: await get("state.opm") });
+```
+
+On a cross-origin isolated page (above). Node and the browser give the same `$OEM` bytes.
+
+#### WasmEdge
+
+```js
+const sdnAp = await createSdnAp({ lane: "wasmedge", transport: null, cache: "memory", environment });
+const oem = await sdnAp.propagateFfm({ state });
+```
+
+The same module on native WasmEdge 0.16.4, the same bytes as Node. The SDK's WasmEdge runner interprets the module, so a
+native run takes far longer than on Node's WebAssembly engine; use a short grid there.
+
+## FFM
+
+`propagateFfm({ state, configuration, environment, startMs, horizonHours, stepSeconds, grid })` flies one state and returns
+one `$OEM`. FFM is the full force model of modules `propagator/ffm`, defined by its `FFM.md` (profile FFM-1: EGM2008 70x70,
+Sun, Moon, Venus, Mars and Jupiter from the JPL kernel, cannonball radiation pressure with the conical shadow, Knocke Earth
+radiation, NRLMSISE-00 drag, IERS 2010 solid tides, FES2004 ocean tides, IERS 2010 relativity; RK78 at relative tolerance 1e-14 with
+steps to 120 s). The integration, the frames and the time scales are the module's; the package encodes the request and the result.
+
+| Input | Type | Meaning |
+| --- | --- | --- |
+| `state` | `$OPM` or `$OEM` record (a bare FlatBuffer) | An `$OPM`'s state, or the first state of an `$OEM`'s first block. Earth-centered, in GCRF, ICRF, EME2000 or J2000 axes (`TEME`, and any axes FFM does not take, come back refused by name), with its epoch in UTC, TT or TDB. An `$OPM` that states a spacecraft (MASS, DRAG_AREA, DRAG_COEFF, SOLAR_RAD_AREA and SOLAR_RAD_COEFF, with equal areas) replaces the configuration's mass, area and coefficients; otherwise FFM-1's a priori coefficients apply. |
+| `configuration` | `$PCF` | `buildFfmConfiguration()` (from `@spacedatanetwork/sdn-ap/ffm`) or any `$PCF` with `THEORY` FFM. Default: FFM-1. |
+| `environment` | `{ kernel, earthOrientation, spaceWeather }` | Per call, or once in `createSdnAp({ environment })`. `kernel`: an SPK (DAF) file as bytes, covering the arc. `earthOrientation`: a size-prefixed `$EOP` stream of daily rows covering the arc. `spaceWeather`: a size-prefixed `$SPW` stream of daily rows covering the arc and the day before it. Each is optional here; FFM refuses by name what its force model needs and was not given. |
+| `startMs`, `horizonHours`, `stepSeconds` | numbers | The grid: from `startMs` (default: the state's epoch) for `horizonHours` (default 24) every `stepSeconds` (default: the `$PCF`'s `OUTPUT.STEP_SECONDS`, 600). The last state is exactly at the end. Labels are in the state's time system. |
+| `grid` | `$OEM` | A grid template instead (one block with `START_TIME`, `STOP_TIME`, `STEP_SIZE`, `TIME_SYSTEM`). |
+
+FFM takes the kernel, Earth orientation and space weather as typed inputs: SDN publishes space weather and Earth orientation
+as `$SPW` and `$EOP` (SDS) and NAIF kernels as `$PNM` records pinned by CID, and the package does not retrieve them. Pass what
+you retrieved, with the provenance check that belongs to your transport.
+
+### FFM configuration
+
+Forces and the integrator are tables of the `$PCF` (SDS 1.321.0), never JSON. `buildFfmConfiguration()` writes one; its
+`FORCES` and `INTEGRATOR` start as FFM's own catalog configuration (`vendor/ffm/catalog-configuration.mjs`, the file the module
+was published with) and `forces` and `integrator` lay fields of `PCFForceModel` and `PCFIntegratorSettings` over them.
+
+```js
+import { buildFfmConfiguration } from "@spacedatanetwork/sdn-ap/ffm";
+const configuration = buildFfmConfiguration({ forces: { ENABLE_DRAG: false }, stepSeconds: 60 });
+const oem = await sdnAp.propagateFfm({ state, configuration, environment: { kernel, earthOrientation } });   // drag off: no space weather
+```
+
+| `$PCF` field | `buildFfmConfiguration` | Default | Meaning |
+| --- | --- | --- | --- |
+| `THEORY` | (always) | `FFM` | Any other theory is refused. |
+| `FORCES` | `forces` | FFM-1 | The force model, complete as stated. |
+| `INTEGRATOR` | `integrator` | FFM's catalog integrator | |
+| `OUTPUT.FRAME` | `frame` | `UNSPECIFIED` | FFM returns states in the axes of the state it is given; a frame named here must be those axes. |
+| `OUTPUT.STEP_SECONDS` | `stepSeconds` | `600` | The default grid's step. |
+| `OUTPUT.MAXIMUM_STATES` | `maxStates` | `500000` | Most states one call may produce. |
+
+`FIT` and `EVENTS` are refused by name; `EPOCH_STORE` belongs to SGP4 and SGP4XP and is not read.
+
+### FFM output
+
+One `$OEM` block: `CENTER_NAME` EARTH, the state's frame, `TIME_SYSTEM` the grid's, position in km and velocity in km/s at the
+grid's labels, `ORIGINATOR` `com.orbpro.ffm 2.3.3`. The block `COMMENT` says `FFM-1` while the force model is FFM-1 and
+`Custom force model` as soon as any term differs (a spacecraft's own mass, area and coefficients do not change which terms act),
+then the module and its ephemeris source. A request FFM refuses comes back as an error that names it, for example
+`FFM invoke: status 1 eop-data-required ...`, `space-weather-out-of-range`, `ephemeris-source`, `unsupported-time-scale`; what
+the package cannot encode is named the same way (`state frame "XYZ"`, `OPM states MASS but not DRAG_AREA, ...`,
+`FFM configuration-refused THEORY UNSPECIFIED`).
+
+## SGP4 and SGP4XP configuration
+
+Configuration is one `$PCF` FlatBuffer (SDS 1.321.0). `buildConfiguration()` writes one; every field is optional and
+falls back to the schema default; `createSdnAp({ configuration })` takes it. The harness reads its settings from the
+`$PCF` `EPOCH_STORE` table and hands the same `$PCF` to SDN-AP. (FFM's `$PCF` is `buildFfmConfiguration()`, above.)
+
+```js
+import { createSdnAp, buildConfiguration } from "@spacedatanetwork/sdn-ap";
+const sdnAp = await createSdnAp({ configuration: buildConfiguration({ cacheDays: 3, selection: "LATEST_BEFORE" }) });
+```
+
+| `$PCF` field | `buildConfiguration` | Default | Meaning |
+| --- | --- | --- | --- |
+| `EPOCH_STORE.CACHE_DAYS` | `cacheDays` | `7` | The rolling window. Sets with an epoch before now minus this are dropped. |
+| `EPOCH_STORE.MAX_SETS_PER_OBJECT` | `maxSetsPerObject` | `0` | Cap per object and theory (0: none beyond the window). |
+| `EPOCH_STORE.SELECTION` | `selection` | `NEAREST` | `NEAREST` or `LATEST_BEFORE`: which set answers a request time. |
+| `EPOCH_STORE.BLEND_WINDOW_SECONDS` | `blendWindowSeconds` | `3600` | Blend window between consecutive sets (0: switch without a blend). |
+| `EPOCH_STORE.BLEND_SHAPE` | `blendShape` | `SMOOTHSTEP` | `SMOOTHSTEP` or `HERMITE`. |
+| `THEORY` | `theory` | `UNSPECIFIED` | The theory a set is propagated under: its own, or `SGP4`, `SGP4XP` (it must match the set's). |
+| `OUTPUT` | `frame`, `stepSeconds` | `TEME`, 600 | The times `propagate()` asks for: its frame (`TEME`, `GCRF` or `EME2000`) and step; `propagate()` writes `START_TIME` and `STOP_TIME`. |
+
+Other options, none of them settings of the propagator:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `cache` | auto | A cache object. Browser: OPFS, else IndexedDB, else memory. Node: files in `cacheDir` (`~/.cache/sdn-ap`). `"memory"` for none. |
+| `transport`, `gateways` | the catalog node over SDN | Where sets come from. `null` runs from the cache only. |
+| `limit` | `0` | Cap on kept sets per lane (the oldest epochs drop first). |
+| `intervalMs` | 30 minutes | The sync period after `start()`. |
+| `horizonHours` | `24` | How far past its start `propagate()` and `propagateFfm()` sample. |
+| `environment` | none | FFM's `kernel`, `earthOrientation` and `spaceWeather`. |
+| `lane` (Node) | `"browser"` | `"wasmedge"` for native WasmEdge. |
+
+Calls: `sync()` (its result counts both lanes and gives each in `lanes.omm` and `lanes.ocm`), `start()`, `status()`, `restore()`
+(load the cache without the network), `propagate({ startMs, horizonHours, stepSeconds, frame, configuration })` (the start
+defaults to now; another `configuration` runs the same window under it), `seed()` (both lanes and their notices), `propagateFfm(...)` (FFM, above), `stop()`, `close()`. `listenSeedServer({ sdnAp, peerId })` (Node) serves the window on the
+gateway routes above (the `$OMM` lane), so another harness can pull from this one.
+
+## Long-term studies (`sdn-ap-history` and `sdn-ap-study`)
+
+Two commands support reproducible multi-month studies without network access or wall-clock dependence:
+
+1. **`sdn-ap-history`** chains archived `$OMM`, `$OCM` and `$MOR` records into deterministic daily UTC slices (`slices/YYYY-MM-DD.bin`) and writes a SHA-256 index (`manifest.json`, schema `sdn-ap-history-manifest/v1`). Any `$OMM` inputs are ingested via `ingest_omm` so slices store canonical `$OCM` and `$MOR` records, with optional covariance stripping (`--covariance strip`) or full covariance retention (`--covariance keep`, default).
+2. **`sdn-ap-study`** reads either raw `--records` or a verified `--history` store (selecting only the slices covering `--start - --lookback-days` through `--stop` and checking every slice SHA-256 before loading), calls `load_epochs` and `propagate_epochs` on the pinned `wasm/sdn-ap.wasm` binary (`browser` or `wasmedge` lane), and writes `oem/*.oem` plus a deterministic SHA-256 `manifest.json`:
+
+```sh
+# 1. Build and verify daily history slices from archived records
+npx sdn-ap-history build \
+  --records ./archive-dir \
+  --covariance keep \
+  --out ./history-store
+
+npx sdn-ap-history verify --history ./history-store
+
+# 2. Query slice coverage for a target window and object list
+npx sdn-ap-history query \
+  --history ./history-store \
+  --objects 25544,43013 \
+  --start 2024-06-01T00:00:00Z \
+  --stop 2024-06-08T00:00:00Z \
+  --lookback-days 7
+
+# 3. Propagate directly from the verified history store
+npx sdn-ap-study \
+  --history ./history-store \
+  --lookback-days 7 \
+  --objects 25544,43013 \
+  --start 2024-06-01T00:00:00Z \
+  --horizon-hours 168 \
+  --step 600 \
+  --frame GCRF \
+  --selection LATEST_BEFORE \
+  --out ./study-output
+```
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--records` | — | File or directory of bare or size-prefixed `$OMM`, `$OCM`, `$MOR` records (repeatable or comma-separated). |
+| `--history` | — | Verified daily history-slice store produced by `sdn-ap-history build` (repeatable). |
+| `--lookback-days` | `7` | Prior UTC slice lookback before `--start` so `LATEST_BEFORE` and handover blending see earlier epochs. |
+| `--objects` | all | Comma-separated `NORAD_CAT_ID`, `OBJECT_ID`, or `ENTITY_ID` filter. |
+| `--start`, `--stop`, `--horizon-hours` | input span | Output UTC window; deterministic from archived epochs when omitted. |
+| `--step`, `--frame` | `600`, `TEME` | Output grid interval (seconds) and frame (`TEME`, `GCRF`, `EME2000`, or `ITRF`). |
+| `--selection`, `--blend-window`, `--blend-shape`, `--max-sets-per-object`, `--cache-days` | `NEAREST`, `3600`, `SMOOTHSTEP`, `0`, `0` | `$PCF` `EPOCH_STORE` parameters passed directly to `load_epochs`. |
+| `--lane` | `browser` | `browser` (Node WebAssembly) or `wasmedge` (native WasmEdge 0.16.4 runner). |
+| `--out` | (none) | Directory to write `oem/*.oem` and `manifest.json` (`sdn-ap-study-manifest/v1`). |
+
+Repeated runs on the same archived records or daily history slices (and across `browser` and `wasmedge` lanes) produce byte-identical `$OEM` files, formal covariances and `manifest.json` digests (`test/study.e2e.mjs`, `test/history-study.e2e.mjs`).
+
+## Provenance
+
+- Every pulled batch arrives with the publisher's signed `$PNV` notice (the `$PNM` bytes inside carry the signature).
+  The element-sync module accepts a pulled batch only when every notice entry is `SIGNATURE_VERIFIED`, the check the SDN
+  node made against the publisher's key. An unverified pull, a pull without a notice or one whose bytes changed in
+  transit is refused whole: nothing of it is cached, propagated or seeded (`status().message` counts it).
+- Cached sets were verified when they were cached. The module never signs and never alters a notice: `seed()` hands
+  on the sets and the original notice byte for byte, so the next node verifies the original publisher's signature.
+- Trust model: the package trusts its modules by pinned SHA-256 alone. `src/modules.mjs` (and `wasm/SHA256SUMS`) pins
+  each module file, and `verified()` refuses, in the browser, in Node and on WasmEdge, any file whose SHA-256 differs,
+  before it is compiled. Each module file also carries an ML-DSA-65 signature trailer under the module SDK's public
+  development key `sdm-dev-test-pqc-2026`; the package does not check that signature. The private half of that key is
+  public until go-live, so the signature says nothing about who built a module, and the pinned hash already refuses any
+  changed byte.
+- The SDN-AP module's
+  build provenance is `wasm/sdn-ap.build-provenance.txt`; its notice is `wasm/sdn-ap.NOTICE`, the module's NOTICE as
+  the modules repository carries it (its paths are relative to that repository's root), with the license texts it
+  names in `wasm/LICENSES/`.
+- `wasm/ffm.wasm` is `propagator/ffm/dist/isomorphic/module.wasm` of the modules repository at the commit recorded in
+  `wasm/ffm.build-provenance.txt` (with its sha256, its build and the sha256 of the manifest), and
+  `vendor/ffm/catalog-configuration.mjs` is the module's request builder at the same commit, byte for byte.
+- The modules were built on the SDS version in `package.json` (`wasm/ffm.build-provenance.txt` records FFM's); a different
+  version moves `$PCF` and `$PRW` fields, so every module is re-bundled together, at the version it was built on.
+
+## Verify
+
+```sh
+npm run e2e                      # packs the tarball, installs it in a clean project, runs Node, seeding, provenance, WasmEdge, FFM
+node test/study.e2e.mjs          # sdn-ap-study CLI bit-reproducibility over archived $OMM, $OCM and $MOR records
+node test/history-study.e2e.mjs  # sdn-ap-history slice store + sdn-ap-study --history bit-reproducibility
+node test/browser.e2e.mjs        # headless Chromium: OPFS and IndexedDB caches, offline reload, FFM
+```
+
+To take newer modules, `SDN_AP_MODULES=<modules checkout> node tools/rebundle-modules.mjs <modules-commit>` re-bundles SDN-AP
+and FFM from that commit, and sdn-element-sync when the commit changed it, reading everything with `git show` (no checkout moves).
+It refuses, naming every disagreement of every module, unless each passes the same checks: its dist is the one its provenance
+describes; what it was built on agrees with itself and with the module SDK the package hosts with (not older than the one that built
+it); the SDS version the package encodes with is the newest of its modules' and the same major as each, and for a module built on an
+older SDS every standard it exchanges with the host (`EXCHANGES` in the tool, checked against what its host code imports) only adds
+fields from that SDS to the package's (`tools/sds-append-only.mjs`, on the two schema trees); its manifest names the module the package expects, its thread model,
+the surface and targets the package uses, and every method, port and type the package sends and reads (`CALLS` in
+`src/modules.mjs`, which every send goes through); and a fixture fly runs (SDN-AP loads and propagates the stand-in catalog,
+sdn-element-sync merges it, FFM flies the LEO and GEO fixtures under its own request builder). Only then does it rewrite the
+`wasm/*.wasm` files, `wasm/SHA256SUMS`, the entries of `src/modules.mjs`, the `wasm/*.build-provenance.txt` files,
+SDN-AP's `wasm/sdn-ap.NOTICE` with the license texts in `wasm/LICENSES/`, and `vendor/ffm/catalog-configuration.mjs`.
+`--dry-run` stops after the checks.
+
+`SDN_AP_MODULES=<modules checkout>` makes `npm run e2e` read the FFM dist and its request builder from git at the recorded
+commit and compare them with the shipped files; FFM's run directly (the module's own request builder, the SDK host, no code of
+this package between) is compared with `propagateFfm()` state by state either way. `test/fixtures/ffm/make-fixtures.mjs`
+writes the fixtures (a DE440s excerpt, thirteen days of IERS Earth orientation, ten days of synthetic space weather, a LEO and a
+GEO `$OPM`) from the modules repository; `provenance.json` there records their sources.

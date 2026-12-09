@@ -1,0 +1,203 @@
+// Copyright 2026 Edgesource Corporation
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//
+// The harness core: syncs element sets into a rolling cache, loads them into the propagator's epoch store and
+// propagates. It moves bytes and schedules work. Which sets are kept, their expiry and de-duplication run in the
+// element-sync module; per-series selection, the handover blend and propagation run in the SDN-AP module
+// (load_epochs, propagate_epochs). FFM, the third propagator, flies a state you give it (ffm.mjs, loaded on first use).
+// Runtime entries (node.mjs, browser.mjs) supply the module hosts, the cache and the transport.
+//
+// Two catalog lanes (one record type per theory lane): SGP4 sets travel as the $OMM received, SGP4XP and AP sets as $OCM. The
+// element-sync module keeps both; the $OMM lane enters flight through SDN-AP's ingest_omm, and every flight call
+// (load_epochs, propagate_epochs) carries $OCM frames and at most one $PCF. The $OCM ingested from a foreign $OMM is derived
+// at each load, never cached.
+import * as flatbuffers from "flatbuffers";
+import { PCF } from "spacedatastandards.org/lib/js/PCF/PCF.js";
+import { PCFOutputT } from "spacedatastandards.org/lib/js/PCF/PCFOutput.js";
+import { pcfOutputFrame } from "spacedatastandards.org/lib/js/PCF/pcfOutputFrame.js";
+import { buildConfiguration, readConfiguration } from "./config.mjs";
+import { concat, frameChunks, isoOf, readQrp, sizePrefix, sizePrefixed, windowRequest } from "./frames.mjs";
+import { gatewayTransport } from "./gateway.mjs";
+import { check, received, sameBytes, sendPort } from "./invoke.mjs";
+import { CALLS } from "./modules.mjs";
+
+const MAX_NOTICES = 16;
+const LANES = Object.freeze(["OMM", "OCM"]);
+const identifierAt = (bytes, at) => (bytes.length >= at + 4 ? String.fromCharCode(...bytes.subarray(at, at + 4)) : "");
+/// A port's payloads as one size-prefixed stream: a payload is one plain record (its identifier at byte 4) or a stream.
+const stream = (payloads, id) => concat(payloads.map((p) => (identifierAt(p, 4) === id ? sizePrefix([p]) : p)));
+
+/// One transport for both lanes: `omm` and `ocm` are transports ({ pull() -> { omm | ocm, notice, peerId } | null }), each read
+/// for its own lane. Resolves { omm, ocm, notices, peerId } (a lane no peer offers is null), or null when neither lane has sets;
+/// throws only when every lane failed.
+export function catalogLanes({ omm, ocm }) {
+  return {
+    kind: "lanes",
+    async pull() {
+      const lanes = [["omm", omm], ["ocm", ocm]].filter(([, t]) => t);
+      const results = await Promise.allSettled(lanes.map(([, t]) => t.pull()));
+      if (results.every((r) => r.status === "rejected")) throw results[0].reason;
+      const got = Object.fromEntries(lanes.map(([lane], i) => [lane, results[i].status === "fulfilled" ? results[i].value : null]));
+      if (!got.omm && !got.ocm) return null;
+      const notices = [];
+      for (const n of [got.omm?.notice, got.ocm?.notice]) if (n && !notices.some((k) => sameBytes(k, n))) notices.push(n);
+      // a gateway transport names its records `omm` whatever its standard; a lane transport may name them by lane
+      const records = (lane) => got[lane]?.[lane] ?? got[lane]?.omm ?? null;
+      return { omm: records("omm"), ocm: records("ocm"), notices, peerId: got.omm?.peerId ?? got.ocm?.peerId ?? null };
+    },
+  };
+}
+
+/// ingest_omm on `host` (an SDN-AP harness): a size-prefixed $OMM stream in, the size-prefixed $OCM stream of the same sets out.
+/// The module reads one record a frame, so each record goes as its own frame, at most the port's 65535 frames a call.
+export const INGEST_FRAMES = 65535;
+export async function ingestOmm(host, omm) {
+  const call = CALLS.ap.ingestOmm, records = [...sizePrefixed(omm)], parts = [];
+  for (let at = 0; at < records.length; at += INGEST_FRAMES) {
+    const inputs = records.slice(at, at + INGEST_FRAMES).map((r) => sendPort(call, "omm", r));
+    parts.push(stream(received(check(await host.invoke({ methodId: call.methodId, inputs }), "SDN-AP ingest_omm"), call, "ocm"), "$OCM"));
+  }
+  return concat(parts);
+}
+
+/// The default transport of both entries: an SDN gateway read for each lane, `$OMM` and `$OCM` (GET /api/v1/peers/<peer>/<standard>/latest).
+export const laneTransport = (gateways) => catalogLanes({ omm: gatewayTransport({ gateways, standard: "omm" }), ocm: gatewayTransport({ gateways, standard: "ocm" }) });
+
+/// The $PCF of a propagate_epochs call: `configuration` with OUTPUT naming the times, START_TIME to STOP_TIME (UTC) at
+/// STEP_SECONDS in FRAME; its other tables as given.
+export function withOutputTimes(configuration, { startMs, stopMs, stepSeconds, frame }) {
+  const c = PCF.getRootAsPCF(new flatbuffers.ByteBuffer(configuration)).unpack();
+  const output = c.OUTPUT ?? new PCFOutputT();
+  if (!(frame in pcfOutputFrame)) throw new Error(`unknown frame ${frame}`);
+  Object.assign(output, { FRAME: pcfOutputFrame[frame], STEP_SECONDS: stepSeconds, EPOCHS: [], START_TIME: isoOf(startMs), STOP_TIME: isoOf(stopMs) });
+  c.OUTPUT = output;
+  const b = new flatbuffers.Builder(512);
+  PCF.finishPCFBuffer(b, c.pack(b));
+  return b.asUint8Array();
+}
+
+/// options: hosts { sync, ap } (module harnesses), cache, transport (or null: cache only), configuration (a $PCF; its
+/// EPOCH_STORE table sets the cache days, the selection and the blend, its THEORY and OUTPUT the propagation; default:
+/// buildConfiguration()), limit (cap on kept sets, 0 = none), intervalMs (30 min), horizonHours (24: how far past the
+/// start propagate() samples), now, environment (FFM's kernel, earthOrientation and spaceWeather; see ffm.mjs). hosts.ffm is a
+/// function that opens FFM's module host when propagateFfm first needs it.
+export function createSdnApCore({ hosts, cache, transport, configuration = buildConfiguration(), limit = 0, intervalMs = 30 * 60_000, horizonHours = 24, now = Date.now, environment = {} }) {
+  const settings = readConfiguration(configuration);
+  const cacheDays = settings.cacheDays;
+  if (!(cacheDays > 0)) throw new Error("EPOCH_STORE.CACHE_DAYS must be positive");
+  // load_epochs sends no $PCF when the settings are the defaults
+  const loadConfiguration = sameBytes(configuration, buildConfiguration()) ? null : configuration;
+  let held = { omm: null, ocm: null, notices: [] };
+  let flight = null;   // the $OCM stream the epoch store holds: the $OMM lane ingested, then the $OCM lane
+  let loadedFrom = null;
+  let timer = null;
+  let last = null;
+  let running = null;
+  let ffm = null;
+
+  // a stream reaches a port as frames of whole records (the port takes at most 4 MiB a frame)
+  const frames = (call, port, bytes) => (bytes ? [...frameChunks(bytes)].map((payload) => sendPort(call, port, payload)) : []);
+
+  /// The window as SDN-AP flies it: the $OMM lane through ingest_omm (SPEC 14), then the $OCM lane as received.
+  async function ingest(window) {
+    const parts = [];
+    if (window.omm) parts.push(await ingestOmm(hosts.ap, window.omm));
+    if (window.ocm) parts.push(window.ocm);
+    const ocm = concat(parts);
+    return ocm.length ? ocm : null;
+  }
+
+  /// Replaces the SDN-AP epoch store with the window under the $PCF (SPEC 14 load_epochs).
+  async function loadEpochs() {
+    const key = concat([held.omm ?? new Uint8Array(0), new Uint8Array([0]), held.ocm ?? new Uint8Array(0)]);
+    if (loadedFrom && sameBytes(loadedFrom, key)) return;
+    const ocm = await ingest(held);
+    if (ocm) {
+      const call = CALLS.ap.loadEpochs;
+      check(await hosts.ap.invoke({ methodId: call.methodId, inputs: [...(loadConfiguration ? [sendPort(call, "configuration", loadConfiguration)] : []), ...frames(call, "ocm", ocm)] }), "SDN-AP load_epochs");
+    }
+    flight = ocm;
+    loadedFrom = key;
+  }
+
+  async function syncOnce() {
+    const cached = await cache.read();
+    let pulled = null;
+    let offline = null;
+    if (transport) {
+      try { pulled = await transport.pull(); } catch (error) { offline = error; }
+    }
+    const nowMs = now();
+    const call = CALLS.sync.merge;
+    const inputs = [sendPort(call, "window", windowRequest({ nowMs, cacheDays, limit }))];
+    if (cached.omm) inputs.push(sendPort(call, "cached", cached.omm));
+    if (cached.ocm) inputs.push(sendPort(call, "cached_ocm", cached.ocm));
+    if (pulled) {
+      if (pulled.omm) inputs.push(sendPort(call, "pulled", pulled.omm));
+      if (pulled.ocm) inputs.push(sendPort(call, "pulled_ocm", pulled.ocm));
+      for (const n of pulled.notices) inputs.push(sendPort(call, "notice", n));
+    }
+    const result = check(await hosts.sync.invoke({ methodId: call.methodId, inputs }), "element-sync merge");
+    const omm = stream(received(result, call, "omm"), "$OMM");
+    const ocm = stream(received(result, call, "ocm"), "$OCM");
+    // one summary and one expire frame per lane, $OMM first
+    const summaries = received(result, call, "summary").map(readQrp);
+    const expires = received(result, call, "expire").map(readQrp);
+    for (const [what, list] of [["summary", summaries], ["expire", expires]]) {
+      if (list.map((q) => q.SCHEMA_NAME).join() !== LANES.join()) throw new Error(`element-sync merge: ${what} frames ${list.map((q) => q.SCHEMA_NAME).join(", ")}; expected one per lane, ${LANES.join(", ")}`);
+    }
+    const accepted = received(result, call, "notice");
+    const notices = [...cached.notices];
+    for (const n of accepted) if (!notices.some((k) => sameBytes(k, n))) notices.push(n);
+    const next = { omm: omm.length ? omm : null, ocm: ocm.length ? ocm : null, notices: notices.slice(-MAX_NOTICES) };
+    const same = (a, b) => (a && b ? sameBytes(a, b) : a === b);
+    const changed = !same(cached.omm, next.omm) || !same(cached.ocm, next.ocm) || next.notices.length !== cached.notices.length;
+    if (changed) await cache.write(next);
+    held = next;
+    const partial = summaries.some((q) => q.PARTIAL);
+    const lane = (i) => ({ kept: summaries[i].RECORD_COUNT, added: Number(summaries[i].STORED), partial: Boolean(summaries[i].PARTIAL), expireBeforeMs: Number(expires[i].TO_EPOCH_MS), message: summaries[i].MESSAGE });
+    last = {
+      source: pulled && !partial ? "peer" : held.omm || held.ocm ? "cache" : "none",
+      peer: pulled?.peerId ?? null,
+      kept: summaries.reduce((n, q) => n + q.RECORD_COUNT, 0), added: summaries.reduce((n, q) => n + Number(q.STORED), 0), refused: Boolean(pulled && partial && accepted.length === 0),
+      offline: offline ? String(offline.message ?? offline) : null, at: nowMs, lanes: { omm: lane(0), ocm: lane(1) },
+    };
+    await loadEpochs();
+    return last;
+  }
+  // one sync at a time; a call during a sync waits for it
+  const sync = () => (running = (running ?? Promise.resolve()).catch(() => {}).then(syncOnce));
+  const count = (bytes) => (bytes ? [...sizePrefixed(bytes)].length : 0);
+
+  return {
+    sync,
+    /// Starts the automatic sync: one now, then every intervalMs. Resolves with the first result.
+    async start() { const first = await sync(); timer = setInterval(() => sync().catch(() => {}), intervalMs); timer.unref?.(); return first; },
+    stop() { if (timer) clearInterval(timer); timer = null; },
+    status() { return { ...last, cache: cache.kind, cacheDays, settings, sets: count(held.omm) + count(held.ocm), epochStoreLoaded: Boolean(flight) }; },
+    /// The window as the element-sync module left it: the $OMM lane and the $OCM lane (size-prefixed streams, as received), and the
+    /// signed notices that came with them.
+    seed() { return { omm: held.omm, ocm: held.ocm, notices: held.notices }; },
+    /// The cached window, loaded without the network (what an offline start serves).
+    async restore() { held = await cache.read(); await loadEpochs(); return this.status(); },
+    /// Propagates the window with SDN-AP's epoch store (propagate_epochs): one $OEM per series (object, theory, originator),
+    /// each state from the set the $PCF's SELECTION picks or, inside a handover, the blend of two. The times are the $PCF's
+    /// OUTPUT: START_TIME now to STOP_TIME now + horizonHours at OUTPUT.STEP_SECONDS (600 s when unset) in OUTPUT.FRAME (TEME
+    /// when unset); pass startMs, horizonHours, stepSeconds or frame to change them, or another $PCF to run the same window under it.
+    async propagate({ configuration: use = configuration, startMs = now(), horizonHours: hours = horizonHours, stepSeconds, frame } = {}) {
+      if (!flight) throw new Error("no element sets yet: call sync() or start() first");
+      const output = readConfiguration(use);
+      const timed = withOutputTimes(use, { startMs, stopMs: startMs + hours * 3_600_000, stepSeconds: stepSeconds ?? (output.stepSeconds || 600), frame: frame ?? (output.frame === "UNSPECIFIED" ? "TEME" : output.frame) });
+      const call = CALLS.ap.propagateEpochs;
+      return received(check(await hosts.ap.invoke({ methodId: call.methodId, inputs: [sendPort(call, "configuration", timed), ...frames(call, "ocm", flight)] }), "SDN-AP propagate_epochs"), call, "ephemeris");
+    },
+    /// Propagates one state (an $OPM or $OEM record) with FFM, the full force model, to a grid and returns one $OEM. Forces
+    /// come from a $PCF (buildFfmConfiguration, `@spacedatanetwork/sdn-ap/ffm`), the kernel, Earth orientation and space
+    /// weather from `environment`; ffm.mjs describes the grid options. FFM works without sync().
+    async propagateFfm(options = {}) {
+      ffm ??= import("./ffm.mjs").then((m) => m.createFfm({ open: hosts.ffm, environment, horizonHours }));
+      return (await ffm).propagate(options);
+    },
+    async close() { this.stop(); await hosts.sync.destroy?.(); await hosts.ap.destroy?.(); if (ffm) await (await ffm).close(); },
+  };
+}
