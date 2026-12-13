@@ -1,11 +1,13 @@
 # @spacedatanetwork/sdn-ap
 
-The Space Data Network propagator bundle: three propagators in one install. **SGP4** and **SGP4XP** fly element sets
-(SGP4 sets as the `$OMM` received, SGP4XP and AP sets as `$OCM`) and come with everything they need to show current data on their own: install, call `createSdnAp()`, and today's
-element sets arrive from SDN, are kept for 7 days in whatever storage the runtime has, loaded into the module's epoch store
-and propagated by it. **FFM**, the full force model, flies a state you give it (`$OPM` or `$OEM`) under a force model you
-configure in a `$PCF`. All three run in a browser, in Node and on WasmEdge, from separate WASM modules, and SGP4 and SGP4XP
-start offline from their cache. The bundle's name is SDN-AP.
+Use SDN-AP in Node, Chromium or WasmEdge to propagate **SGP4**, **SGP4-XP** and **SDN-AP** mean elements.
+The bundle also includes the **Full Force Model** (FFM) for a state you provide. A separate producer estimates
+the elements. The installed reader cannot estimate AP elements from a Cartesian state.
+
+A first run needs a reachable catalog gateway or a supplied cache. The default cache window is seven days.
+Check `status().epochStoreLoaded` after synchronization. With an empty cache and an unavailable gateway,
+`sync()` reports `source: "none"` and the reader has no orbit to propagate. An existing cache can serve offline.
+See [current availability](https://digitalarsenal.github.io/sdn-ap/status.html).
 
 PolyForm Noncommercial 1.0.0: free for non-commercial use; commercial use needs a license from Edgesource Corporation (tj@edgesource.com). Versions released before 2026-11-08 stay under Apache-2.0. © Edgesource Corporation
 
@@ -35,19 +37,20 @@ npm install github:DigitalArsenal/sdn-ap-pkg
 import { createSdnAp } from "@spacedatanetwork/sdn-ap";
 ```
 
-## The three propagators
+## Propagators
 
 | Propagator | Module | Flies | Call | Output |
 | --- | --- | --- | --- | --- |
 | SGP4 | `wasm/sdn-ap.wasm` | `$OMM` element sets, theory SGP4 (ingested to `$OCM` by `ingest_omm`) | `propagate()` | one `$OEM` per series |
 | SGP4XP | `wasm/sdn-ap.wasm` | `$OCM` element sets, theory SGP4XP | `propagate()` | one `$OEM` per series |
+| SDN-AP | `wasm/sdn-ap.wasm` | `$OCM` mean elements, theory AP | `propagate()` | one `$OEM` per series |
 | FFM (Full Force Model, profile FFM-1) | `wasm/ffm.wasm` | one `$OPM` or `$OEM` state | `propagateFfm()` | one `$OEM` |
 
-A third WASM module, `wasm/sdn-element-sync.wasm`, decides which element sets the cache and SGP4 and SGP4XP hold. FFM is a
+A third WASM module, `wasm/sdn-element-sync.wasm`, decides which sets the cache and propagator hold. FFM is a
 module of its own (modules `propagator/ffm`, `com.orbpro.ffm` 2.3.3) and shares no code with the other two; it is opened on
 the first `propagateFfm()` call.
 
-## How SGP4 and SGP4XP get their data
+## How the reader gets its element sets
 
 ```
                  SDN node gateway (the catalog node, or any node that holds the sets)
@@ -81,12 +84,17 @@ both lanes under the `$PCF`'s `EPOCH_STORE` table (no `$PCF` is sent when the se
 or a record the module cannot take is refused by name here: `configuration-refused INTEGRATOR`, `user-defined-parameters:1`,
 `mean-element-theory-unspecified`). Every flight call carries `$OCM` frames and at most one `$PCF`. `propagate()` calls
 `propagate_epochs` at the `$PCF`'s `OUTPUT` times (`START_TIME`, `STOP_TIME`, `STEP_SECONDS`, `FRAME`): one `$OEM` per series (object, theory, originator),
-each state from the set `SELECTION` picks or, inside a handover, the blend of two. The network is optional: with it
-down, `sync()` reports `source: "cache"` and `offline`, and the cached window is what loads and propagates.
+each state from the set `SELECTION` picks or, inside a handover, the blend of two. On an offline restart, `sync()` reports `source: "cache"`
+when the cache supplies the records. Check `offline` for the transport error.
+
+SDN-AP uses the SDK's direct interface for element ingestion and flight. All the series for one request
+come back together without going through the threaded command host’s 16 MiB output buffer. The module’s
+state limits, per-frame size limits and host memory limits still apply. The default configuration propagates
+each series under its own theory. It does not choose one winning theory per satellite.
 
 ## Quick start
 
-### SGP4 and SGP4XP
+### Supplied element sets
 
 #### Browser
 
@@ -94,8 +102,14 @@ down, `sync()` reports `source: "cache"` and `offline`, and the cached window is
 <script type="module">
   import { createSdnAp } from "@spacedatanetwork/sdn-ap/browser";
   const sdnAp = await createSdnAp();      // OPFS, else IndexedDB, else memory
-  await sdnAp.start();                    // pulls now, then every 30 minutes
-  const ephemerides = await sdnAp.propagate();
+  try {
+    const result = await sdnAp.sync();
+    if (!sdnAp.status().epochStoreLoaded) throw new Error(result.offline ?? "No catalog records");
+    const ephemerides = await sdnAp.propagate();
+    console.log(result.source, ephemerides.length);
+  } finally {
+    await sdnAp.close();
+  }
 </script>
 ```
 
@@ -113,12 +127,17 @@ them. `catalogLanes({ omm, ocm })` makes one from two single-lane transports (`g
 #### Node
 
 ```js
-import { createSdnAp } from "@spacedatanetwork/sdn-ap";
+import { createSdnAp } from "@spacedatanetwork/sdn-js/sdn-ap";
 
-const sdnAp = await createSdnAp();        // cache under ~/.cache/sdn-ap
-console.log(await sdnAp.start());         // { source: "peer" | "cache", kept, added, ... }
-const ephemerides = await sdnAp.propagate();   // one $OEM FlatBuffer per series, now to now + 24 h
-await sdnAp.close();
+const sdnAp = await createSdnAp();
+try {
+  const result = await sdnAp.sync();
+  if (!sdnAp.status().epochStoreLoaded) throw new Error(result.offline ?? "No catalog records");
+  const ephemerides = await sdnAp.propagate();
+  console.log(result.source, ephemerides.length);
+} finally {
+  await sdnAp.close();
+}
 ```
 
 The module SDK host runs the modules on Node's WebAssembly engine.
@@ -224,7 +243,7 @@ const oem = await sdnAp.propagateFfm({ state, configuration, environment: { kern
 | `OUTPUT.STEP_SECONDS` | `stepSeconds` | `600` | The default grid's step. |
 | `OUTPUT.MAXIMUM_STATES` | `maxStates` | `500000` | Most states one call may produce. |
 
-`FIT` and `EVENTS` are refused by name; `EPOCH_STORE` belongs to SGP4 and SGP4XP and is not read.
+`FIT` and `EVENTS` are refused by name; `EPOCH_STORE` applies to the element sets and FFM ignores it.
 
 ### FFM output
 
@@ -236,7 +255,7 @@ then the module and its ephemeris source. A request FFM refuses comes back as an
 the package cannot encode is named the same way (`state frame "XYZ"`, `OPM states MASS but not DRAG_AREA, ...`,
 `FFM configuration-refused THEORY UNSPECIFIED`).
 
-## SGP4 and SGP4XP configuration
+## Element set configuration
 
 Configuration is one `$PCF` FlatBuffer (SDS 1.321.0). `buildConfiguration()` writes one; every field is optional and
 falls back to the schema default; `createSdnAp({ configuration })` takes it. The harness reads its settings from the
@@ -254,7 +273,7 @@ const sdnAp = await createSdnAp({ configuration: buildConfiguration({ cacheDays:
 | `EPOCH_STORE.SELECTION` | `selection` | `NEAREST` | `NEAREST` or `LATEST_BEFORE`: which set answers a request time. |
 | `EPOCH_STORE.BLEND_WINDOW_SECONDS` | `blendWindowSeconds` | `3600` | Blend window between consecutive sets (0: switch without a blend). |
 | `EPOCH_STORE.BLEND_SHAPE` | `blendShape` | `SMOOTHSTEP` | `SMOOTHSTEP` or `HERMITE`. |
-| `THEORY` | `theory` | `UNSPECIFIED` | The theory a set is propagated under: its own, or `SGP4`, `SGP4XP` (it must match the set's). |
+| `THEORY` | `theory` | `UNSPECIFIED` | Each set’s theory by default. An explicit `SGP4`, `SGP4XP` or `AP` must match the set. |
 | `OUTPUT` | `frame`, `stepSeconds` | `TEME`, 600 | The times `propagate()` asks for: its frame (`TEME`, `GCRF` or `EME2000`) and step; `propagate()` writes `START_TIME` and `STOP_TIME`. |
 
 Other options, none of them settings of the propagator:
@@ -273,6 +292,34 @@ Calls: `sync()` (its result counts both lanes and gives each in `lanes.omm` and 
 (load the cache without the network), `propagate({ startMs, horizonHours, stepSeconds, frame, configuration })` (the start
 defaults to now; another `configuration` runs the same window under it), `seed()` (both lanes and their notices), `propagateFfm(...)` (FFM, above), `stop()`, `close()`. `listenSeedServer({ sdnAp, peerId })` (Node) serves the window on the
 gateway routes above (the `$OMM` lane), so another harness can pull from this one.
+
+### Catalog results with refusals
+
+Use `propagateCatalog(options)` to keep the results for other series when a series
+cannot propagate. It takes the same options as `propagate()` and runs the same single
+native request. `propagate()` still throws on any nonzero status.
+
+```js
+const { ephemerides, refusals, firstError } = await sdnAp.propagateCatalog();
+for (const r of refusals) console.warn(r.seriesIndex, r.norad, r.comment);
+```
+
+- `ephemerides` holds the successful `$OEM` records in response order. A series
+  cut short by decay can have a usable interval and fewer epochs. Check that interval.
+- Each refusal carries the zero-based `seriesIndex` in the full response, `norad`,
+  `objectId`, `originator`, `rejectedEpochs`, the native `comment` (details for up to
+  eight epochs), and the empty `$OEM` in `ephemeris`. One object can have several
+  series. A NORAD number alone cannot identify a theory.
+- `firstError` contains the native `statusCode`, `errorCode` and `errorMessage`
+  when series were refused. It is `null` on success. All series can be refused.
+  Invalid inputs, frame and resource failures and request limits still throw.
+
+The result covers the series selected by the native epoch store. Its default
+seven-day window counts back from the newest supplied epoch, which can be in
+the future. Aged-out records do not appear as refusals. For a full offline
+replay, pass `configuration: buildConfiguration({ cacheDays: 0 })` to the
+propagation call. Sync cannot restore data it already expired. Check the age
+of those elements before using their predictions.
 
 ## Long-term studies (`sdn-ap-history` and `sdn-ap-study`)
 

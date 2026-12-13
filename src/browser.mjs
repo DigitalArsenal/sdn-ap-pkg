@@ -13,7 +13,7 @@ import { HOSTING, moduleUrl, verified } from "./modules.mjs";
 async function openHost(name) {
   const res = await fetch(moduleUrl(name));
   if (!res.ok) throw new Error(`${moduleUrl(name)}: HTTP ${res.status}`);
-  return createBrowserModuleHarness({ wasmSource: await verified(name, new Uint8Array(await res.arrayBuffer())), surface: HOSTING.surface });
+  return createBrowserModuleHarness({ wasmSource: await verified(name, new Uint8Array(await res.arrayBuffer())), surface: HOSTING.surfaces[name] });
 }
 
 /// The storage this page can use: OPFS, else IndexedDB, else memory.

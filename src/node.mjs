@@ -31,9 +31,9 @@ export async function openModuleHost(name, { lane = "browser", wasmEdgeRunnerBin
   if (lane === "wasmedge") {
     // the SDK's wasi-threads runner on WasmEdge 0.16.4; builds against the local WasmEdge SDK unless a binary is named
     const { createStandaloneHarness } = await import("space-data-module-sdk/testing/isomorphic");
-    return createStandaloneHarness("wasmedge", moduleUrl(name), { surface: HOSTING.surface, enableThreads: true, wasmEdgeRunnerBinary: await runnerBinary(wasmEdgeRunnerBinary) });
+    return createStandaloneHarness("wasmedge", moduleUrl(name), { surface: HOSTING.surfaces[name], enableThreads: true, wasmEdgeRunnerBinary: await runnerBinary(wasmEdgeRunnerBinary) });
   }
-  return createBrowserModuleHarness({ wasmSource: bytes, surface: HOSTING.surface });
+  return createBrowserModuleHarness({ wasmSource: bytes, surface: HOSTING.surfaces[name] });
 }
 
 /// options: lane ("browser": the SDK host in Node; "wasmedge": native WasmEdge), cacheDir (~/.cache/sdn-ap), cache (a
