@@ -63,6 +63,12 @@ the first `propagateFfm()` call.
                                   seed(): the $OMM lane and the publisher's notice, served to the next peer
 ```
 
+For each standard, the gateway returns size-prefixed records. A node serving a stored batch by reference sends the
+published bytes directly with media type `application/vnd.sdn.flatbuffers.stream` and `x-sdn-record-count`. An inline
+response starts with a `$DAV` availability record followed by the data. The transport checks the type of every record
+and the declared count. For cross-origin browser requests, expose `x-sdn-record-count` with `Access-Control-Expose-Headers`
+so the browser can check it. Both delivery paths require the publication notice and use the same sync verification.
+
 The harness moves bytes and schedules work. Which sets are kept, how they expire and which are new is decided by the
 `sdn-element-sync` module; which set answers a time, the handover blend between consecutive sets and the propagation run
 in the SDN-AP module's epoch store (SPEC 14). The cache holds the module's window snapshot, so expiry by epoch is the
