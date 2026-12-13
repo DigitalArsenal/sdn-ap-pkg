@@ -12,6 +12,7 @@
 // (load_epochs, propagate_epochs) carries $OCM frames and at most one $PCF. The $OCM ingested from a foreign $OMM is derived
 // at each load, never cached.
 import * as flatbuffers from "flatbuffers";
+import { OEM } from "spacedatastandards.org/lib/js/OEM/OEM.js";
 import { PCF } from "spacedatastandards.org/lib/js/PCF/PCF.js";
 import { PCFOutputT } from "spacedatastandards.org/lib/js/PCF/PCFOutput.js";
 import { pcfOutputFrame } from "spacedatastandards.org/lib/js/PCF/pcfOutputFrame.js";
@@ -74,6 +75,41 @@ export function withOutputTimes(configuration, { startMs, stopMs, stepSeconds, f
   const b = new flatbuffers.Builder(512);
   PCF.finishPCFBuffer(b, c.pack(b));
   return b.asUint8Array();
+}
+
+/// SPEC 20 emits one OEM per series, including empty OEMs with a bounded
+/// status note for refused series. Consume that single response in order.
+/// The module owns history grouping, theory selection and the state budget.
+function catalogResult(result) {
+  const what = "SDN-AP propagate_epochs";
+  const { statusCode, errorCode, errorMessage } = result;
+  const rejected = statusCode === 3 && /^(propagation-failed$|weather-rows-short:|decayed:|lunar-domain:)/.test(errorCode);
+  if (!rejected) check(result, what);
+  const outputs = received(result, CALLS.ap.propagateEpochs, "ephemeris");
+  if (!rejected) return { ephemerides: outputs, refusals: [], firstError: null };
+
+  const ephemerides = [], refusals = [];
+  for (const [seriesIndex, bytes] of outputs.entries()) {
+    const oem = OEM.getRootAsOEM(new flatbuffers.ByteBuffer(bytes));
+    const block = oem.EPHEMERIS_DATA_BLOCK(0);
+    if (block.ephemerisDataLinesLength()) {
+      ephemerides.push(bytes);
+      continue;
+    }
+    const comment = block.COMMENT();
+    const note = /status=refused; refused=([1-9]\d*); request-status=(.+)/.exec(comment);
+    // A shared resource or frame failure can follow the first series error.
+    // Reject such a call even if the module's first error was object-specific.
+    if (!note || /out-of-memory|frame-refused/.test(note[2])) check(result, what);
+    const object = block.OBJECT();
+    refusals.push({
+      seriesIndex, norad: object?.NORAD_CAT_ID() ?? 0, objectId: object?.OBJECT_ID() ?? null,
+      originator: oem.ORIGINATOR(), rejectedEpochs: Number(note[1]), comment, ephemeris: bytes,
+    });
+  }
+  // Never convert a failed call without a series refusal into an empty success.
+  if (!refusals.length) check(result, what);
+  return { ephemerides, refusals, firstError: { statusCode, errorCode, errorMessage } };
 }
 
 /// options: hosts { sync, ap } (module harnesses), cache, transport (or null: cache only), configuration (a $PCF; its
@@ -169,6 +205,14 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
   const sync = () => (running = (running ?? Promise.resolve()).catch(() => {}).then(syncOnce));
   const count = (bytes) => (bytes ? [...sizePrefixed(bytes)].length : 0);
 
+  async function request({ configuration: use = configuration, startMs = now(), horizonHours: hours = horizonHours, stepSeconds, frame } = {}) {
+    if (!flight) throw new Error("no element sets yet: call sync() or start() first");
+    const output = readConfiguration(use);
+    const timed = withOutputTimes(use, { startMs, stopMs: startMs + hours * 3_600_000, stepSeconds: stepSeconds ?? (output.stepSeconds || 600), frame: frame ?? (output.frame === "UNSPECIFIED" ? "TEME" : output.frame) });
+    const call = CALLS.ap.propagateEpochs;
+    return hosts.ap.invoke({ methodId: call.methodId, inputs: [sendPort(call, "configuration", timed), ...frames(call, "ocm", flight)] });
+  }
+
   return {
     sync,
     /// Starts the automatic sync: one now, then every intervalMs. Resolves with the first result.
@@ -184,13 +228,11 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
     /// each state from the set the $PCF's SELECTION picks or, inside a handover, the blend of two. The times are the $PCF's
     /// OUTPUT: START_TIME now to STOP_TIME now + horizonHours at OUTPUT.STEP_SECONDS (600 s when unset) in OUTPUT.FRAME (TEME
     /// when unset); pass startMs, horizonHours, stepSeconds or frame to change them, or another $PCF to run the same window under it.
-    async propagate({ configuration: use = configuration, startMs = now(), horizonHours: hours = horizonHours, stepSeconds, frame } = {}) {
-      if (!flight) throw new Error("no element sets yet: call sync() or start() first");
-      const output = readConfiguration(use);
-      const timed = withOutputTimes(use, { startMs, stopMs: startMs + hours * 3_600_000, stepSeconds: stepSeconds ?? (output.stepSeconds || 600), frame: frame ?? (output.frame === "UNSPECIFIED" ? "TEME" : output.frame) });
-      const call = CALLS.ap.propagateEpochs;
-      return received(check(await hosts.ap.invoke({ methodId: call.methodId, inputs: [sendPort(call, "configuration", timed), ...frames(call, "ocm", flight)] }), "SDN-AP propagate_epochs"), call, "ephemeris");
+    async propagate(options) {
+      return received(check(await request(options), "SDN-AP propagate_epochs"), CALLS.ap.propagateEpochs, "ephemeris");
     },
+    /// Same call, with the native per-series refusals returned alongside successful ephemerides.
+    async propagateCatalog(options) { return catalogResult(await request(options)); },
     /// Propagates one state (an $OPM or $OEM record) with FFM, the full force model, to a grid and returns one $OEM. Forces
     /// come from a $PCF (buildFfmConfiguration, `@spacedatanetwork/sdn-ap/ffm`), the kernel, Earth orientation and space
     /// weather from `environment`; ffm.mjs describes the grid options. FFM works without sync().

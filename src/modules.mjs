@@ -31,7 +31,13 @@ export const CALLS = Object.freeze({
   }),
 });
 /// How the package runs the modules: the invoke surface it opens each on, the targets they serve, and the thread model each manifest names.
-export const HOSTING = Object.freeze({ surface: "command", targets: Object.freeze(["browser", "wasmedge"]), threadModels: Object.freeze({ ap: "emscripten-pthreads", sync: null, ffm: "wasi-sequential" }) });
+// SDN-AP returns the complete catalog response through the direct ABI. The
+// threaded command host has a 16 MiB stdout buffer shared by all series.
+export const HOSTING = Object.freeze({
+  surfaces: Object.freeze({ ap: "direct", sync: "command", ffm: "command" }),
+  targets: Object.freeze(["browser", "wasmedge"]),
+  threadModels: Object.freeze({ ap: "emscripten-pthreads", sync: null, ffm: "wasi-sequential" }),
+});
 
 export const moduleUrl = (name) => new URL(`../wasm/${MODULES[name].file}`, import.meta.url);
 

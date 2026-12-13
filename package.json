@@ -1,7 +1,7 @@
 {
   "name": "@spacedatanetwork/sdn-ap",
-  "version": "0.2.45",
-  "description": "The Space Data Network propagator bundle: SGP4, SGP4XP and FFM (the full force model), the element-sync module and a ready harness. Install it and current element sets show up on their own, cached for 7 days, in a browser, Node or WasmEdge.",
+  "version": "0.2.47",
+  "description": "Propagate SGP4, SGP4-XP and SDN-AP mean elements or run the Full Force Model in a browser, Node or WasmEdge. Sync from an SDN catalog or use a local cache.",
   "license": "PolyForm-Noncommercial-1.0.0",
   "author": "Edgesource Corporation",
   "homepage": "https://digitalarsenal.github.io/sdn-ap/",
