@@ -77,15 +77,17 @@ The harness moves bytes and schedules work. Which sets are kept, how they expire
 in the SDN-AP module's epoch store (SPEC 14). The cache holds the module's window snapshot, so expiry by epoch is the
 module's merge, not a sweep over stored rows.
 
-Each cycle (`sync()`): read the cache, ask the transport for the newest `$OMM` and `$OCM` datasets and their `$PNV` notice,
-run `merge` with a `$QRP` window (now minus the cache days) on both lanes, write both lanes back, then `ingest_omm` turns
+Each `sync()` reads the cache and requests the newest `$OMM` and `$OCM` datasets and their `$PNV` notices.
+After verification it runs `merge` with a `$QRP` window (now minus the cache days) on both lanes. `ingest_omm` turns
 the `$OMM` lane into `$OCM` (derived at each load, never cached) and `load_epochs` replaces SDN-AP's resident store with
 both lanes under the `$PCF`'s `EPOCH_STORE` table (no `$PCF` is sent when the settings are the defaults; a configuration
 or a record the module cannot take is refused by name here: `configuration-refused INTEGRATOR`, `user-defined-parameters:1`,
 `mean-element-theory-unspecified`). Every flight call carries `$OCM` frames and at most one `$PCF`. `propagate()` calls
 `propagate_epochs` at the `$PCF`'s `OUTPUT` times (`START_TIME`, `STOP_TIME`, `STEP_SECONDS`, `FRAME`): one `$OEM` per series (object, theory, originator),
 each state from the set `SELECTION` picks or, inside a handover, the blend of two. On an offline restart, `sync()` reports `source: "cache"`
-when the cache supplies the records. Check `offline` for the transport error.
+when the cache supplies the records. The cache is written after a successful load. Check `offline` for the transport
+error, `refused` for rejected changes and `partial` for incomplete delivery. A complete network update has
+`source: "peer"`, `partial: false` and an `issued` time in UTC milliseconds.
 
 SDN-AP uses the SDK's direct interface for element ingestion and flight. All the series for one request
 come back together without going through the threaded command host’s 16 MiB output buffer. The module’s
@@ -282,6 +284,7 @@ Other options, none of them settings of the propagator:
 | --- | --- | --- |
 | `cache` | auto | A cache object. Browser: OPFS, else IndexedDB, else memory. Node: files in `cacheDir` (`~/.cache/sdn-ap`). `"memory"` for none. |
 | `transport`, `gateways` | the catalog node over SDN | Where sets come from. `null` runs from the cache only. |
+| `publisher` | pinned SDN-AP publisher | Expected `{ peerId, signingKeySHA256 }`. The gateway can be a different peer. |
 | `limit` | `0` | Cap on kept sets per lane (the oldest epochs drop first). |
 | `intervalMs` | 30 minutes | The sync period after `start()`. |
 | `horizonHours` | `24` | How far past its start `propagate()` and `propagateFfm()` sample. |
@@ -290,8 +293,10 @@ Other options, none of them settings of the propagator:
 
 Calls: `sync()` (its result counts both lanes and gives each in `lanes.omm` and `lanes.ocm`), `start()`, `status()`, `restore()`
 (load the cache without the network), `propagate({ startMs, horizonHours, stepSeconds, frame, configuration })` (the start
-defaults to now; another `configuration` runs the same window under it), `seed()` (both lanes and their notices), `propagateFfm(...)` (FFM, above), `stop()`, `close()`. `listenSeedServer({ sdnAp, peerId })` (Node) serves the window on the
-gateway routes above (the `$OMM` lane), so another harness can pull from this one.
+defaults to now and another `configuration` runs the same window under it), `seed()` (both lanes and their notices),
+`propagateFfm(...)` (FFM, above), `stop()`, `close()`. `listenSeedServer({ sdnAp, peerId })` (Node) relays
+the publisher's original, unexpired `$OMM` stream after a verified network pull. The recipient reports a partial
+catalog. A filtered window restored from disk is never advertised as the signed publication.
 
 ### Catalog results with refusals
 
@@ -374,12 +379,21 @@ Repeated runs on the same archived records or daily history slices (and across `
 
 ## Provenance
 
-- Every pulled batch arrives with the publisher's signed `$PNV` notice (the `$PNM` bytes inside carry the signature).
-  The element-sync module accepts a pulled batch only when every notice entry is `SIGNATURE_VERIFIED`, the check the SDN
-  node made against the publisher's key. An unverified pull, a pull without a notice or one whose bytes changed in
-  transit is refused whole: nothing of it is cached, propagated or seeded (`status().message` counts it).
-- Cached sets were verified when they were cached. The module never signs and never alters a notice: `seed()` hands
-  on the sets and the original notice byte for byte, so the next node verifies the original publisher's signature.
+- The gateway transport requires a verified `$PNV` entry for each lane and checks the embedded `$PNM` Ed25519
+  signature independently. The default pins the catalog publisher peer and its public signing key from
+  [the catalog publisher verification](https://github.com/DigitalArsenal/spacedatanetwork-stack/issues/1698#issuecomment-7456049629).
+  A different issuer requires an explicit `publisher`. Use the lowercase SHA-256 of the 32 raw public key bytes
+  for `signingKeySHA256`. Only a peer whose ID embeds that Ed25519 key may omit the fingerprint.
+- A generation contains one GP `OMM.fbs` stream and one combined XP and AP `OCM.fbs` stream. Both use the same
+  UTC issue time. The signed `FILE_ID` is `sdn-ap:<schema>.fbs:<13-digit-issue-time-ms>-sha256-<64-lowercase-hex>:part-<six-digits>`.
+  The digest covers the entire materialized stream across all parts, including every size prefix and alignment byte,
+  excluding the transport's optional `$DAV`. For an unpartitioned publication the part suffix may be omitted.
+- The newest advertised generation must fall inside the cache window. The reader rejects regressions against
+  cached notices and conflicting streams for the same issue time. A missing or invalid replacement leaves
+  the verified window available under the normal epoch expiry rules. The cache is trusted local storage.
+  A cold reader cannot detect a gateway withholding every newer notice within the issue window.
+- A caller-supplied `transport` is responsible for the same signature, issuer, generation and content checks.
+  The element-sync module separately requires `SIGNATURE_VERIFIED` on all submitted entries.
 - Trust model: the package trusts its modules by pinned SHA-256 alone. `src/modules.mjs` (and `wasm/SHA256SUMS`) pins
   each module file, and `verified()` refuses, in the browser, in Node and on WasmEdge, any file whose SHA-256 differs,
   before it is compiled. Each module file also carries an ML-DSA-65 signature trailer under the module SDK's public
@@ -400,6 +414,7 @@ Repeated runs on the same archived records or daily history slices (and across `
 
 ```sh
 npm run e2e                      # packs the tarball, installs it in a clean project, runs Node, seeding, provenance, WasmEdge, FFM
+node test/signed-catalog.e2e.mjs # signed GP, XP and AP, replacement, rejected streams, relay and offline restart
 node test/study.e2e.mjs          # sdn-ap-study CLI bit-reproducibility over archived $OMM, $OCM and $MOR records
 node test/history-study.e2e.mjs  # sdn-ap-history slice store + sdn-ap-study --history bit-reproducibility
 node test/browser.e2e.mjs        # headless Chromium: OPFS and IndexedDB caches, offline reload, FFM

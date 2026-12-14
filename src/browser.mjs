@@ -27,7 +27,7 @@ export function autoCache(name) {
 /// limit, intervalMs, environment (FFM's kernel, earthOrientation and spaceWeather).
 export async function createSdnAp(options = {}) {
   const cache = options.cache ?? autoCache(options.cacheName ?? "sdn-ap-cache");
-  const transport = options.transport === undefined ? laneTransport(options.gateways) : options.transport;
+  const transport = options.transport === undefined ? laneTransport(options.gateways, options.publisher) : options.transport;
   return createSdnApCore({ ...options, hosts: { sync: await openHost("sync"), ap: await openHost("ap"), ffm: () => openHost("ffm") }, cache, transport });
 }
 export { catalogLanes, gatewayTransport, laneTransport, indexedDbCache, memoryCache, opfsCache };

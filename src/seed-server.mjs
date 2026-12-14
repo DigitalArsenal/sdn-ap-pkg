@@ -1,35 +1,36 @@
 // Copyright 2026 Edgesource Corporation
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //
-// Seeding: serves this runtime's cached window on the same gateway routes it pulls from, so a peer (or another
-// harness) pulls it exactly as it pulls from a node. The sets and the publisher's signed $PNV notice are sent as they
-// were stored; nothing here signs or alters a record.
+// A mirror advertises the original publisher and exact signed GP batch.
+// The rolling cache can include only a subset of that batch after expiry.
 import * as flatbuffers from "flatbuffers";
 import { DAV, DAVT } from "spacedatastandards.org/lib/js/DAV/DAV.js";
 import { NST, NSTT } from "spacedatastandards.org/lib/js/NST/NST.js";
 import { NSTNodeT } from "spacedatastandards.org/lib/js/NST/NSTNode.js";
-import { concat, sizePrefix, sizePrefixed } from "./frames.mjs";
+import { concat, sizePrefix } from "./frames.mjs";
 
 const prefixedFinish = (finish, table, id) => { const b = new flatbuffers.Builder(256); finish(b, table.pack(b), id); return b.asUint8Array(); };
 
-/// Handler (method, url) -> { status, body } over `sdnAp.seed()`; mount it on any HTTP server.
+/// Handler returning { status, body } over the most recent verified publication.
 export function seedRoutes({ sdnAp, peerId }) {
   return (url) => {
     const path = new URL(url, "http://seed.invalid").pathname;
-    const seed = sdnAp.seed();
+    const publication = sdnAp.seedPublication();
     if (path === "/api/v1/peers") {
-      const node = Object.assign(new NSTNodeT(), { PEER_ID: peerId, IS_SELF: true, IS_ONLINE: true, STANDARDS: seed.omm ? ["OMM"] : [] });
-      const body = prefixedFinish((b, off, id) => b.finish(off, id), Object.assign(new NSTT(), { NODES: [node], SOURCE_PEER_ID: peerId }), "$NST");
+      const node = publication && Object.assign(new NSTNodeT(), { PEER_ID: publication.peerId,
+        IS_SELF: publication.peerId === peerId, IS_ONLINE: true, STANDARDS: ["OMM"] });
+      const body = prefixedFinish((b, off, id) => b.finish(off, id), Object.assign(new NSTT(), { NODES: node ? [node] : [], SOURCE_PEER_ID: peerId }), "$NST");
       return { status: 200, body: sizePrefix([body]) };
     }
-    if (path === `/api/v1/peers/${peerId}/omm/latest`) {
-      if (!seed.omm) return { status: 404, body: new Uint8Array(0) };
-      const records = [...sizePrefixed(seed.omm)];
-      const dav = Object.assign(new DAVT(), { STANDARD: "omm", SCHEMA_NAME: "OMM.fbs", PROVIDER_ID: peerId, KNOWN: true, AVAILABLE: true, SELF_PUBLISHED: true, FRESH: true, RECORD_COUNT: BigInt(records.length), BYTE_COUNT: BigInt(seed.omm.length) });
-      return { status: 200, body: concat([sizePrefix([prefixedFinish((b, off, id) => b.finish(off, id), dav, "$DAV")]), seed.omm]) };
+    if (publication && path === `/api/v1/peers/${publication.peerId}/omm/latest`) {
+      const dav = Object.assign(new DAVT(), { STANDARD: "omm", SCHEMA_NAME: "OMM.fbs", PUBLISHER_PEER_ID: publication.peerId,
+        KNOWN: true, AVAILABLE: true, SELF_PUBLISHED: publication.peerId === peerId, BATCH_ID: publication.batch,
+        PNM_CID: publication.cid, PNM_FILE_ID: publication.fileId, PNM_SIGNATURE_VERIFIED: true,
+        RECORD_COUNT: BigInt(publication.count), BYTE_COUNT: BigInt(publication.wire.length) });
+      return { status: 200, body: concat([sizePrefix([prefixedFinish((b, off, id) => b.finish(off, id), dav, "$DAV")]), publication.wire]) };
     }
-    if (path === `/api/v1/peers/${peerId}/pnm`) {
-      return seed.notices.length ? { status: 200, body: sizePrefix([seed.notices.at(-1)]) } : { status: 404, body: new Uint8Array(0) };
+    if (publication && path === `/api/v1/peers/${publication.peerId}/pnm`) {
+      return { status: 200, body: sizePrefix([publication.notice]) };
     }
     return { status: 404, body: new Uint8Array(0) };
   };
