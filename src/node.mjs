@@ -42,7 +42,7 @@ export async function openModuleHost(name, { lane = "browser", wasmEdgeRunnerBin
 export async function createSdnAp(options = {}) {
   const lane = options.lane ?? "browser";
   const cache = options.cache === "memory" ? memoryCache() : options.cache ?? fileCache({ directory: options.cacheDir ?? path.join(os.homedir(), ".cache", "sdn-ap"), fs, path });
-  const transport = options.transport === undefined ? laneTransport(options.gateways) : options.transport;
+  const transport = options.transport === undefined ? laneTransport(options.gateways, options.publisher) : options.transport;
   const hosts = { sync: await openModuleHost("sync", { lane, ...options }), ap: await openModuleHost("ap", { lane, ...options }), ffm: () => openModuleHost("ffm", { lane, ...options }) };
   return createSdnApCore({ ...options, hosts, cache, transport });
 }
