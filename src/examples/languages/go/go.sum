@@ -1,0 +1,8 @@
+github.com/DigitalArsenal/spacedatastandards.org/lib/go v1.276.0 h1:uEB6XyvHes0EyPtZOAXPHfL9Y1BA2L476Y8aI1fCf0A=
+github.com/DigitalArsenal/spacedatastandards.org/lib/go v1.276.0/go.mod h1:jUkfHmlbPW9+dWnJ7+diHfAY6Pg1rQvbyVowHrGRzsU=
+github.com/google/flatbuffers v25.12.19+incompatible h1:haMV2JRRJCe1998HeW/p0X9UaMTK6SDo0ffLn2+DbLs=
+github.com/google/flatbuffers v25.12.19+incompatible/go.mod h1:1AeVuKshWv4vARoZatz6mlQ0JxURH0Kv5+zNeJKJCa8=
+github.com/tetratelabs/wazero v1.12.0 h1:DuWcpNu/FzgEXgGBDp8J1Spc+CWOvvtvVyjKlaZopYU=
+github.com/tetratelabs/wazero v1.12.0/go.mod h1:LvKtzl2RqO4gyF27BiXU+nKAjcV8f38U+kP/q2vgxh0=
+golang.org/x/sys v0.44.0 h1:ildZl3J4uzeKP07r2F++Op7E9B29JRUy+a27EibtBTQ=
+golang.org/x/sys v0.44.0/go.mod h1:4GL1E5IUh+htKOUEOaiffhrAeqysfVGipDYzABqnCmw=

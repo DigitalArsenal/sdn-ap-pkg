@@ -1,0 +1,2 @@
+flatbuffers==25.12.19
+wasmtime==50.0.1

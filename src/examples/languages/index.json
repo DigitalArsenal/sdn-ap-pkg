@@ -1,0 +1,79 @@
+{
+  "title": "SDN-AP in every Space Data Standards language",
+  "summary": "Each example builds three $OCM element sets and a $PCF configuration with its language's SDS binding (one $OCM per element set is the whole input; the $PCF carries no forces), runs the pinned SDN-AP WebAssembly module's propagate method through the module ABI, and decodes the $OEM ephemerides it returns. Every example's output is byte-identical to the JavaScript reference.",
+  "module": {
+    "path": "module/sdn-ap.wasm",
+    "sha256": "8d53d8b830cfd2a4f3f864ad7e065dc9e3adf070cf64785e4a048c3aed3e6259",
+    "bundleSha256": "eed4445bc309f17154849e30389b2c73363ddcb65685e16fd8159d4542b5e2fc",
+    "id": "com.spacedatanetwork.sdn-ap-propagator",
+    "version": "0.7.24",
+    "source": "propagator/sdn-ap of the Space Data Network modules, at modulesCommit",
+    "modulesCommit": "2d9b3d755fbe666dae291d7b6ee45c281cc8cfb1",
+    "target": "wasm32-wasip1-threads, run single-threaded"
+  },
+  "sds": { "version": "1.276.0", "standards": ["OCM", "PCF", "PIV", "OEM"] },
+  "abi": {
+    "surface": "direct",
+    "steps": [
+      "instantiate with a shared env.memory (32 to 32,768 pages), nine wasi_snapshot_preview1 calls and wasi.thread-spawn",
+      "__wasm_call_ctors()",
+      "plugin_alloc(n) for the $PIV request and a 4-byte length",
+      "plugin_invoke_stream(request, n, length) returns the $PIV response",
+      "plugin_free each buffer"
+    ]
+  },
+  "inputs": {
+    "ocm": [
+      { "norad": 90001, "name": "SDN-AP EXAMPLE LEO", "theory": "SGP4XP" },
+      { "norad": 90002, "name": "SDN-AP EXAMPLE GEO", "theory": "SGP4XP" },
+      { "norad": 90003, "name": "SDN-AP EXAMPLE HEO", "theory": "SGP4" }
+    ],
+    "epoch": "2026-10-20T12:00:00.000000",
+    "pcf": { "CONFIGURATION_ID": "sdn-ap-example", "THEORY": "UNSPECIFIED", "OUTPUT": { "FRAME": "TEME", "STEP_SECONDS": 600 } }
+  },
+  "output": "out/<id>.oem: the module's $OEM outputs in order, each a size-prefixed FlatBuffer (3 ephemerides of 145 states each)",
+  "reference": "js",
+  "expected": "expected/propagate.oem",
+  "run": "node run-all.e2e.mjs",
+  "examples": [
+    { "id": "cpp", "language": "C++", "source": "cpp/main.cpp", "readme": "cpp/README.md", "run": "cpp/run.sh",
+      "sds": "SDS release archives (C++ headers)", "runtime": "WasmEdge", "runtimeVersion": "0.16.4", "host": "WasmEdge C API",
+      "toolchain": "Apple clang 21 (C++17)", "requires": ["c++", "node"] },
+    { "id": "cs", "language": "C#", "source": "cs/Program.cs", "readme": "cs/README.md", "run": "cs/run.sh",
+      "sds": "SDS release archives (C#)", "runtime": "WasmEdge", "runtimeVersion": "0.16.4", "host": "WasmEdge C API through P/Invoke",
+      "toolchain": ".NET SDK 10.0.402 (C# 14)", "requires": ["node"] },
+    { "id": "dart", "language": "Dart", "source": "dart/bin/main.dart", "readme": "dart/README.md", "run": "dart/run.sh",
+      "sds": "pub.dev spacedatastandards 1.276.0", "runtime": "WasmEdge", "runtimeVersion": "0.16.4", "host": "WasmEdge C API through dart:ffi",
+      "toolchain": "Dart 3.7.2", "requires": ["dart", "node"] },
+    { "id": "go", "language": "Go", "source": "go/main.go", "readme": "go/README.md", "run": "go/run.sh",
+      "sds": "Go module github.com/DigitalArsenal/spacedatastandards.org/lib/go v1.276.0", "runtime": "wazero", "runtimeVersion": "1.12.0", "host": "wazero (pure Go, threads feature)",
+      "toolchain": "Go 1.26.1", "requires": ["go"] },
+    { "id": "java", "language": "Java", "source": "java/Main.java", "readme": "java/README.md", "run": "java/run.sh",
+      "sds": "SDS release archives (Java)", "runtime": "WasmEdge", "runtimeVersion": "0.16.4", "host": "WasmEdge C API through java.lang.foreign",
+      "toolchain": "OpenJDK 25.0.2", "requires": ["javac", "java", "node"] },
+    { "id": "js", "language": "JavaScript", "source": "js/main.mjs", "readme": "js/README.md", "run": "js/run.sh",
+      "sds": "npm spacedatastandards.org 1.276.0", "runtime": "Node", "runtimeVersion": "25.4.0", "host": "WebAssembly (V8)",
+      "toolchain": "Node 25.4.0", "requires": ["node"] },
+    { "id": "kt", "language": "Kotlin", "source": "kt/main.kt", "readme": "kt/README.md", "run": "kt/run.sh",
+      "sds": "SDS release archives (Kotlin)", "runtime": "WasmEdge", "runtimeVersion": "0.16.4", "host": "WasmEdge C API through java.lang.foreign",
+      "toolchain": "Kotlin 2.2.20, OpenJDK 25.0.2", "requires": ["kotlinc", "javac", "java", "node"] },
+    { "id": "lob", "language": "Lobster", "source": "lob/main.lobster", "readme": "lob/README.md", "run": "lob/run.sh",
+      "sds": "SDS release archives (Lobster)", "runtime": "WasmEdge", "runtimeVersion": "0.16.4", "host": "WasmEdge C API through Lobster's native C++ interface",
+      "toolchain": "Lobster v2026.8 built with a WasmEdge bridge", "requires": ["cmake", "c++", "git", "node"] },
+    { "id": "php", "language": "PHP", "source": "php/main.php", "readme": "php/README.md", "run": "php/run.sh",
+      "sds": "SDS release archives (PHP)", "runtime": "WasmEdge", "runtimeVersion": "0.16.4", "host": "WasmEdge C API through PHP FFI",
+      "toolchain": "PHP 8.4.14 with FFI", "requires": ["php", "node"] },
+    { "id": "py", "language": "Python", "source": "py/main.py", "readme": "py/README.md", "run": "py/run.sh",
+      "sds": "SDS release archives (Python)", "runtime": "wasmtime-py", "runtimeVersion": "50.0.1", "host": "wasmtime (Cranelift)",
+      "toolchain": "Python 3.14.7", "requires": ["python3", "node"] },
+    { "id": "rs", "language": "Rust", "source": "rs/src/main.rs", "readme": "rs/README.md", "run": "rs/run.sh",
+      "sds": "crates.io spacedatastandards-org 1.276.0", "runtime": "wasmtime", "runtimeVersion": "50.0.0", "host": "wasmtime (Cranelift)",
+      "toolchain": "Rust 1.99.0", "requires": ["cargo"] },
+    { "id": "sw", "language": "Swift", "source": "sw/main.swift", "readme": "sw/README.md", "run": "sw/run.sh",
+      "sds": "SDS release archives (Swift)", "runtime": "WasmEdge", "runtimeVersion": "0.16.4", "host": "WasmEdge C API (CWasmEdge module map)",
+      "toolchain": "Swift 6.3.3", "requires": ["swiftc", "node"] },
+    { "id": "ts", "language": "TypeScript", "source": "ts/main.ts", "readme": "ts/README.md", "run": "ts/run.sh",
+      "sds": "npm spacedatastandards.org 1.276.0 (lib/ts)", "runtime": "Node", "runtimeVersion": "25.4.0", "host": "WebAssembly (V8)",
+      "toolchain": "TypeScript 5.9.3, Node 25.4.0", "requires": ["node"] }
+  ]
+}

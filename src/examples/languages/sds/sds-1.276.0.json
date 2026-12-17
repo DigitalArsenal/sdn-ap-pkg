@@ -1,0 +1,62 @@
+{
+  "version": "1.276.0",
+  "tag": "v1.276.0",
+  "commit": "a39d51f52ddeb8dc7ba7730610c6b91a117418ca",
+  "url": "https://raw.githubusercontent.com/DigitalArsenal/spacedatastandards.org/v1.276.0/dist/{standard}/{standard}.{language}.tar.gz",
+  "standards": [
+    "OCM",
+    "PCF",
+    "PIV",
+    "OEM"
+  ],
+  "sha256": {
+    "cpp": {
+      "OCM": "39eca591c78a299f3dfab5a3489852781be07f1c3274bae1031580145d44ace6",
+      "OEM": "0a354ce96851c0fb493f1cef2a9d02b0582d40ca4d3d8ee916b708554e9cc5db",
+      "PCF": "54e17f58e60bbb59cfa656c21e40ed79eca69603c4cfb6f801a3c6d573d3c0f7",
+      "PIV": "59f8939e329e4a789e2b39f3b9e6c7657e769fe557e8fdf1e69a8bcdb3d8de80"
+    },
+    "cs": {
+      "OCM": "5f1f8f193e81276847a002c1c121db336e70ed70d616e992b8da5558f75f83ea",
+      "OEM": "45da7fdfbe97a161209e54f9e833685dff72bfcac02dabd369060e408c30dcdb",
+      "PCF": "2d9f5e604298a574e02d544a5a22e157b24bd60412b9f10852b241dbc4201dac",
+      "PIV": "14e5966eeda6d3ba55f6c82e37cffc061bb35f499a04ddee2164dcbc06ba2072"
+    },
+    "java": {
+      "OCM": "68836e2ae07916beadb394099d041130f549320b7b0f6571148d0111a382c8ff",
+      "OEM": "b6e08dbf4983d50d7d4c417bc74af424ef801d109b0f1899b0f9adc090d2dae0",
+      "PCF": "2d18b4a0089ab8c1cb3ff14324a59c7e815f14dddc7d64f6e44c584500bb7b93",
+      "PIV": "c8d55e1e9583d10f7701bf62c988b6547379f1fbb1c85606ad00ee35d90d20a2"
+    },
+    "kt": {
+      "OCM": "9abb26239f18b013c0eeb74d9903c040de867dc460a573fb1fa300db9c8c699d",
+      "OEM": "b1ff48abadfca62e015a8a5149cee10cf1d8302392477f7809d914b6a5365c93",
+      "PCF": "146db267465d4df15e2cc1072dbdbd1cac9fc079d6afc22a266c2459e155cb21",
+      "PIV": "bd973811dd6f857699b2c332dcb8f0d620ebc66a2c8fc13aad5119a06ec57729"
+    },
+    "lob": {
+      "OCM": "804a8663642b96fd02ec3caf0f291ae68e3e5a6e83f4c19956e07aa234778347",
+      "OEM": "a70af23ee01eb04cd65f2260d0ac6b8eed9f366cb85e8a578c2ed6cc2fdca303",
+      "PCF": "20b9c1d0518ec55e03891b25b5f3ace42376fde3404da7695fbbe97f6b0eb234",
+      "PIV": "4704da34257293e54298cbdede8a76cc95ce358573d7bc864899fe34b5c50314"
+    },
+    "php": {
+      "OCM": "8fa884a81d3cde870c80394b11f68d1f50a284a3c87a1960ca876aa23814bf28",
+      "OEM": "cbdb26b2ccbc39b13abaef0372ed8d4861044242460d699d35101df2d13b1512",
+      "PCF": "42f4f3e195cae25d07bb070b8068fe1dcd180a234c8950ee9534ed10829f271e",
+      "PIV": "ba2b5b9ec4c5a766c826d160b547eb3497681db2f4d7a7eb55667122fa9f98e5"
+    },
+    "py": {
+      "OCM": "96acd30dca99ca0b1c0a5752d595323b7a0c71c8c8271c1fc3c70e24499efa67",
+      "OEM": "a1be7145bbb43004f3e79134df1fb5cd4d77a43a3da11c8b98340ce8918d10b9",
+      "PCF": "7180a693d36dd999d312d7cc0b841c894c199808ae6c7b1f05491c9bcea09eed",
+      "PIV": "eb24c9912dd71c208537c1d4b5e165a488dffeca19339a4e4a7abf0d7a506eb1"
+    },
+    "sw": {
+      "OCM": "4d7f94bb1b832f50571a8c2df5c80d889689a0880924dd49ee32bc695096c8f9",
+      "OEM": "5a6e27adada8f5cb77f0afe491c33b6ec3727d36aa6b6d51fc99726a07c6ec00",
+      "PCF": "f8f139106b9b6e7b2f7b16610aad6093c85ceea49597120e7b6d0636b458e2bc",
+      "PIV": "1f529faa75542d86e4b0af32bdaa9328ad9e70251fc76242d13eca9f401962e2"
+    }
+  }
+}

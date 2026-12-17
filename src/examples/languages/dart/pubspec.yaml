@@ -1,0 +1,11 @@
+name: sdn_ap_example
+description: SDN-AP from Dart, SDS 1.276.0 inputs, the pinned SDN-AP WASM on WasmEdge through dart:ffi.
+version: 0.1.0
+publish_to: none
+environment:
+  sdk: ">=3.7.0 <4.0.0"
+dependencies:
+  crypto: 3.0.6
+  ffi: 2.1.4
+  flat_buffers: 23.5.26
+  spacedatastandards: 1.276.0

@@ -1,0 +1,16 @@
+[package]
+name = "sdn-ap-example"
+version = "0.1.0"
+edition = "2021"
+license-file = "../../LICENSE"
+publish = false
+description = "SDN-AP from Rust: SDS 1.276.0 inputs, the pinned SDN-AP WASM on wasmtime"
+
+[dependencies]
+flatbuffers = "=25.12.19"
+sha2 = "=0.10.9"
+spacedatastandards-org = "=1.276.0"
+wasmtime = { version = "=50.0.0", default-features = false, features = ["cranelift", "runtime", "std", "threads"] }
+
+[profile.release]
+debug = false
