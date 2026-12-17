@@ -368,6 +368,7 @@ Other options, none of them settings of the propagator:
 | `transport`, `gateways` | the catalog node over SDN | Where sets come from. `null` runs from the cache only. |
 | `publisher` | pinned SDN-AP publisher | Expected `{ peerId, signingKeySHA256 }`. The gateway can be a different peer. |
 | `limit` | `0` | Cap on kept sets per lane (the oldest epochs drop first). |
+| `mergeBytes` | 32 MiB | Input per element-sync call. A larger window merges in catalog-number ranges with the same result; a `limit` above 0 merges in one call. |
 | `intervalMs` | 30 minutes | The sync period after `start()`. |
 | `horizonHours` | `24` | How far past its start `propagate()` and `propagateFfm()` sample. |
 | `environment` | none | FFM's `kernel`, `earthOrientation` and `spaceWeather`. |

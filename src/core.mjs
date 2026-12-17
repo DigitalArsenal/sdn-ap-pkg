@@ -13,9 +13,12 @@
 // at each load, never cached.
 import * as flatbuffers from "flatbuffers";
 import { OEM } from "spacedatastandards.org/lib/js/OEM/OEM.js";
+import { OCM } from "spacedatastandards.org/lib/js/OCM/OCM.js";
+import { OMM } from "spacedatastandards.org/lib/js/OMM/OMM.js";
 import { PCF } from "spacedatastandards.org/lib/js/PCF/PCF.js";
 import { PCFOutputT } from "spacedatastandards.org/lib/js/PCF/PCFOutput.js";
 import { pcfOutputFrame } from "spacedatastandards.org/lib/js/PCF/pcfOutputFrame.js";
+import { qrpStatus } from "spacedatastandards.org/lib/js/QRP/qrpStatus.js";
 import { buildConfiguration, readConfiguration } from "./config.mjs";
 import { DAY_MS, concat, frameChunks, isoOf, readQrp, sizePrefix, sizePrefixed, windowRequest } from "./frames.mjs";
 import { gatewayTransport } from "./gateway.mjs";
@@ -28,6 +31,79 @@ const LANES = Object.freeze(["OMM", "OCM"]);
 const identifierAt = (bytes, at) => (bytes.length >= at + 4 ? String.fromCharCode(...bytes.subarray(at, at + 4)) : "");
 /// A port's payloads as one size-prefixed stream: a payload is one plain record (its identifier at byte 4) or a stream.
 const stream = (payloads, id) => concat(payloads.map((p) => (identifierAt(p, 4) === id ? sizePrefix([p]) : p)));
+
+/// The element-sync module holds its whole input and both copies of its output (the window, and the sets to store) in one
+/// 32-bit memory of at most 2 GiB, about ten times the bytes it is given: one call cannot merge a full catalog of a few
+/// hundred MB, and a cached window beside a pulled one doubles that. Its key starts with NORAD_CAT_ID, and with no cap it
+/// keeps, de-duplicates and expires each object's sets on their own; so a larger window merges in consecutive NORAD_CAT_ID
+/// ranges of at most MERGE_BYTES of input, and the outputs joined in range order are those of one call. A capped window
+/// (limit > 0) ranks sets across objects and merges in one call.
+export const MERGE_BYTES = 32 * 1024 * 1024;
+const MERGE_PORTS = Object.freeze([["cached", "OMM"], ["cached_ocm", "OCM"], ["pulled", "OMM"], ["pulled_ocm", "OCM"]]);
+// The catalog number the merge sorts by first (an $OCM's METADATA; 0 without one, as the module reads it). It only schedules
+// the calls: a record the module finds malformed is dropped by the module in whichever range it lands.
+const noradOf = {
+  OMM: (record) => OMM.getRootAsOMM(new flatbuffers.ByteBuffer(record)).NORAD_CAT_ID(),
+  OCM: (record) => OCM.getRootAsOCM(new flatbuffers.ByteBuffer(record)).METADATA()?.NORAD_CAT_ID() ?? 0,
+};
+
+/// The merge's input ports cut into consecutive NORAD_CAT_ID ranges of at most `budget` bytes (one object's sets are never
+/// split, so one object alone may exceed it), or null when the input fits one call or a port holds anything but a
+/// size-prefixed stream of its lane's records: one call then answers it, a refusal included, as before.
+export function mergeRanges(ports, budget = MERGE_BYTES) {
+  const total = MERGE_PORTS.reduce((n, [port]) => n + (ports[port]?.length ?? 0), 0);
+  if (total <= budget) return null;
+  const records = {};
+  const bytesOf = new Map();
+  try {
+    for (const [port, code] of MERGE_PORTS) {
+      const bytes = ports[port];
+      if (!bytes) continue;
+      if (bytes.length < 8 || identifierAt(bytes, 4) === `$${code}`) return null;   // empty, or one record and not a stream
+      const list = (records[port] = []);
+      for (const record of sizePrefixed(bytes)) {
+        if (identifierAt(record, 4) !== `$${code}`) return null;
+        const norad = noradOf[code](record);
+        list.push([norad, record]);
+        bytesOf.set(norad, (bytesOf.get(norad) ?? 0) + 4 + record.length);
+      }
+    }
+  } catch { return null; }
+  const starts = [];   // the first NORAD_CAT_ID of each range after the first
+  let size = 0;
+  for (const norad of [...bytesOf.keys()].sort((a, b) => a - b)) {
+    if (size > 0 && size + bytesOf.get(norad) > budget) { starts.push(norad); size = 0; }
+    size += bytesOf.get(norad);
+  }
+  if (!starts.length) return null;
+  const rangeOf = (norad) => {
+    let lo = 0, hi = starts.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (starts[mid] <= norad) lo = mid + 1; else hi = mid; }
+    return lo;
+  };
+  const ranges = Array.from({ length: starts.length + 1 }, () => ({}));
+  for (const [port, list] of Object.entries(records)) {
+    const parts = ranges.map(() => []);
+    for (const [norad, record] of list) parts[rangeOf(norad)].push(record);
+    parts.forEach((part, i) => { if (part.length) ranges[i][port] = sizePrefix(part); });
+  }
+  return ranges;
+}
+
+/// One lane's summary over the range calls: the counts summed, the flags joined, and the counts in its message summed in the
+/// module's own words.
+function joinSummaries(list) {
+  if (list.length === 1) return list[0];
+  const sum = (key) => list.reduce((n, q) => n + q[key], typeof list[0][key] === "bigint" ? 0n : 0);
+  const counts = new Map();
+  for (const q of list) for (const [, key, value] of String(q.MESSAGE ?? "").matchAll(/([a-z-]+)=(\d+)/g)) counts.set(key, (counts.get(key) ?? 0) + Number(value));
+  return Object.assign(list[0], {
+    RECORD_COUNT: sum("RECORD_COUNT"), TOTAL_COUNT: sum("TOTAL_COUNT"), SCANNED: sum("SCANNED"), STORED: sum("STORED"),
+    PARTIAL: list.some((q) => q.PARTIAL), TRUNCATED: list.some((q) => q.TRUNCATED),
+    STATUS: list.some((q) => q.STATUS === qrpStatus.Partial) ? qrpStatus.Partial : list[0].STATUS,
+    MESSAGE: [...counts].map(([key, value]) => `${key}=${value}`).join(" "),
+  });
+}
 
 /// One transport for both lanes: `omm` and `ocm` are transports ({ pull() -> { omm | ocm, notice, peerId } | null }), each read
 /// for its own lane. A failed request invalidates a grouped replacement. A
@@ -121,10 +197,10 @@ function catalogResult(result) {
 
 /// options: hosts { sync, ap } (module harnesses), cache, transport (or null: cache only), configuration (a $PCF; its
 /// EPOCH_STORE table sets the cache days, the selection and the blend, its THEORY and OUTPUT the propagation; default:
-/// buildConfiguration()), limit (cap on kept sets, 0 = none), intervalMs (30 min), horizonHours (24: how far past the
+/// buildConfiguration()), limit (cap on kept sets, 0 = none), mergeBytes (input bytes per element-sync call; MERGE_BYTES), intervalMs (30 min), horizonHours (24: how far past the
 /// start propagate() samples), now, environment (FFM's kernel, earthOrientation and spaceWeather; see ffm.mjs). hosts.ffm is a
 /// function that opens FFM's module host when propagateFfm first needs it.
-export function createSdnApCore({ hosts, cache, transport, configuration = buildConfiguration(), limit = 0, intervalMs = 30 * 60_000, horizonHours = 24, now = Date.now, environment = {} }) {
+export function createSdnApCore({ hosts, cache, transport, configuration = buildConfiguration(), limit = 0, mergeBytes = MERGE_BYTES, intervalMs = 30 * 60_000, horizonHours = 24, now = Date.now, environment = {} }) {
   const settings = readConfiguration(configuration);
   const cacheDays = settings.cacheDays;
   if (!(cacheDays > 0)) throw new Error("EPOCH_STORE.CACHE_DAYS must be positive");
@@ -167,6 +243,42 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
     loadedFrom = key;
   }
 
+  /// One element-sync call: the window, the lanes' ports and the notices in; each lane's stream, its summary and expire
+  /// frames, and the notices the module accepted out.
+  async function mergeOnce(window, ports, notices) {
+    const call = CALLS.sync.merge;
+    const inputs = [sendPort(call, "window", window)];
+    for (const [port] of MERGE_PORTS) if (ports[port]) inputs.push(sendPort(call, port, ports[port]));
+    for (const n of notices) inputs.push(sendPort(call, "notice", n));
+    const result = check(await hosts.sync.invoke({ methodId: call.methodId, inputs }), "element-sync merge");
+    // one summary and one expire frame per lane, $OMM first
+    const summaries = received(result, call, "summary").map(readQrp);
+    const expires = received(result, call, "expire").map(readQrp);
+    for (const [what, list] of [["summary", summaries], ["expire", expires]]) {
+      if (list.map((q) => q.SCHEMA_NAME).join() !== LANES.join()) throw new Error(`element-sync merge: ${what} frames ${list.map((q) => q.SCHEMA_NAME).join(", ")}; expected one per lane, ${LANES.join(", ")}`);
+    }
+    return { omm: stream(received(result, call, "omm"), "$OMM"), ocm: stream(received(result, call, "ocm"), "$OCM"), summaries, expires, accepted: received(result, call, "notice") };
+  }
+
+  /// The merge of `ports` under `window`: one call, or one call per NORAD_CAT_ID range (mergeRanges) in range order. The
+  /// pulled notices go with every range that holds pulled sets (with the first when none does), as one call sees them.
+  async function merge(window, ports, notices) {
+    const ranges = limit > 0 ? null : mergeRanges(ports, mergeBytes);
+    if (!ranges) return mergeOnce(window, ports, notices);
+    const pulledIn = (r) => Boolean(r.pulled || r.pulled_ocm);
+    const anyPulled = ranges.some(pulledIn);
+    const parts = [];
+    // one call at a time: each holds a module memory of its own
+    for (const [i, r] of ranges.entries()) parts.push(await mergeOnce(window, r, pulledIn(r) || (!anyPulled && i === 0) ? notices : []));
+    const accepted = [];
+    for (const part of parts) for (const n of part.accepted) if (!accepted.some((k) => sameBytes(k, n))) accepted.push(n);
+    return {
+      omm: concat(parts.map((part) => part.omm)), ocm: concat(parts.map((part) => part.ocm)),
+      summaries: LANES.map((_, lane) => joinSummaries(parts.map((part) => part.summaries[lane]))),
+      expires: parts[0].expires, accepted,
+    };
+  }
+
   async function syncOnce() {
     const cached = await cache.read();
     let pulled = null;
@@ -180,25 +292,8 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
       } catch (error) { offline = error; }
     }
     const nowMs = now();
-    const call = CALLS.sync.merge;
-    const inputs = [sendPort(call, "window", windowRequest({ nowMs, cacheDays, limit }))];
-    if (cached.omm) inputs.push(sendPort(call, "cached", cached.omm));
-    if (cached.ocm) inputs.push(sendPort(call, "cached_ocm", cached.ocm));
-    if (pulled) {
-      if (pulled.omm) inputs.push(sendPort(call, "pulled", pulled.omm));
-      if (pulled.ocm) inputs.push(sendPort(call, "pulled_ocm", pulled.ocm));
-      for (const n of pulled.notices) inputs.push(sendPort(call, "notice", n));
-    }
-    const result = check(await hosts.sync.invoke({ methodId: call.methodId, inputs }), "element-sync merge");
-    const omm = stream(received(result, call, "omm"), "$OMM");
-    const ocm = stream(received(result, call, "ocm"), "$OCM");
-    // one summary and one expire frame per lane, $OMM first
-    const summaries = received(result, call, "summary").map(readQrp);
-    const expires = received(result, call, "expire").map(readQrp);
-    for (const [what, list] of [["summary", summaries], ["expire", expires]]) {
-      if (list.map((q) => q.SCHEMA_NAME).join() !== LANES.join()) throw new Error(`element-sync merge: ${what} frames ${list.map((q) => q.SCHEMA_NAME).join(", ")}; expected one per lane, ${LANES.join(", ")}`);
-    }
-    const accepted = received(result, call, "notice");
+    const ports = { cached: cached.omm, cached_ocm: cached.ocm, pulled: pulled?.omm, pulled_ocm: pulled?.ocm };
+    const { omm, ocm, summaries, expires, accepted } = await merge(windowRequest({ nowMs, cacheDays, limit }), ports, pulled?.notices ?? []);
     const notices = [...cached.notices];
     for (const n of accepted) if (!notices.some((k) => sameBytes(k, n))) notices.push(n);
     const next = { omm: omm.length ? omm : null, ocm: ocm.length ? ocm : null, notices: notices.slice(-MAX_NOTICES) };
