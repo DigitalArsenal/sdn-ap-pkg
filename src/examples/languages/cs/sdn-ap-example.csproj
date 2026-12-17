@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- SDN-AP from C#: the SDS 1.276.0 C# binding (build/sds-src, from ../sds/fetch.mjs) and the
+       FlatBuffers runtime (wasm-v26.1.38, 25.12.19) C# runtime sources ($(FlatBuffersDir)/net/FlatBuffers; NuGet stops at
+       25.2.10, older than the binding's version check) compile with the example. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>14</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NoWarn>CS8632;CS0618;CS1591</NoWarn>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs;WasmEdge.cs" />
+    <Compile Include="build/sds-src/*.cs" />
+    <Compile Include="$(FlatBuffersDir)/net/FlatBuffers/*.cs" />
+  </ItemGroup>
+</Project>

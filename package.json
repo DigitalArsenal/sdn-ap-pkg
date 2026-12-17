@@ -1,6 +1,6 @@
 {
   "name": "@spacedatanetwork/sdn-ap",
-  "version": "0.2.48",
+  "version": "0.2.50",
   "description": "Propagate SGP4, SGP4-XP and SDN-AP mean elements or run the Full Force Model in a browser, Node or WasmEdge. Sync from an SDN catalog or use a local cache.",
   "license": "PolyForm-Noncommercial-1.0.0",
   "author": "Edgesource Corporation",
@@ -23,6 +23,7 @@
     "./node": "./src/node.mjs",
     "./browser": "./src/browser.mjs",
     "./core": "./src/core.mjs",
+    "./documentation": "./src/documentation.mjs",
     "./ffm": "./src/ffm.mjs",
     "./history": "./src/history.mjs",
     "./seed-server": "./src/seed-server.mjs",
@@ -50,13 +51,10 @@
     "@noble/curves": "2.4.0",
     "flatbuffers": "25.9.23",
     "multiformats": "14.0.8",
-    "space-data-module-sdk": "0.10.4",
-    "spacedatastandards.org": "1.321.0"
+    "space-data-module-sdk": "0.22.1",
+    "spacedatastandards.org": "1.341.0"
   },
   "engines": {
     "node": ">=20.19.0"
-  },
-  "overrides": {
-    "hd-wallet-wasm": "2.1.2"
   }
 }

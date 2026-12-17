@@ -1,0 +1,19 @@
+{
+  "name": "sdn-ap-examples",
+  "version": "0.1.0",
+  "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "type": "module",
+  "description": "SDN-AP examples in every Space Data Standards language, each running the pinned SDN-AP WASM module.",
+  "scripts": {
+    "e2e": "node run-all.e2e.mjs"
+  },
+  "dependencies": {
+    "flatbuffers": "25.9.23",
+    "spacedatastandards.org": "1.276.0"
+  },
+  "devDependencies": {
+    "@types/node": "25.9.9",
+    "typescript": "5.9.3"
+  }
+}

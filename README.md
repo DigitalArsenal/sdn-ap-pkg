@@ -37,6 +37,24 @@ npm install github:DigitalArsenal/sdn-ap-pkg
 import { createSdnAp } from "@spacedatanetwork/sdn-ap";
 ```
 
+## Read the installed guide
+
+Call `getDocumentation()` to give a tool or an app this complete Markdown guide as a string.
+After importing the library, you can read it offline before opening a reader. The call
+requires no catalog, cache or WebAssembly instance.
+
+```js
+import { getDocumentation } from "@spacedatanetwork/sdn-ap/documentation";
+
+const guide = getDocumentation();
+```
+
+The `/documentation` entry loads just the guide. If you already import the reader, the
+same function is available from `@spacedatanetwork/sdn-ap` in Node and browsers.
+SDK releases that bundle this version expose it on `@spacedatanetwork/sdn-js/sdn-ap`.
+Check the [current catalog status](https://digitalarsenal.github.io/sdn-ap/status.html)
+separately before relying on a live source.
+
 ## Propagators
 
 | Propagator | Module | Flies | Call | Output |
@@ -47,7 +65,7 @@ import { createSdnAp } from "@spacedatanetwork/sdn-ap";
 | FFM (Full Force Model, profile FFM-1) | `wasm/ffm.wasm` | one `$OPM` or `$OEM` state | `propagateFfm()` | one `$OEM` |
 
 A third WASM module, `wasm/sdn-element-sync.wasm`, decides which sets the cache and propagator hold. FFM is a
-module of its own (modules `propagator/ffm`, `com.orbpro.ffm` 2.3.3) and shares no code with the other two; it is opened on
+module of its own (modules `propagator/ffm`, `com.orbpro.ffm` 2.5.0) and shares no code with the other two; it is opened on
 the first `propagateFfm()` call.
 
 ## How the reader gets its element sets
@@ -88,6 +106,8 @@ each state from the set `SELECTION` picks or, inside a handover, the blend of tw
 when the cache supplies the records. The cache is written after a successful load. Check `offline` for the transport
 error, `refused` for rejected changes and `partial` for incomplete delivery. A complete network update has
 `source: "peer"`, `partial: false` and an `issued` time in UTC milliseconds.
+A verified pull capped by `limit` reports `source: "peer"`, `partial: true` and `refused: false`.
+Here `source` describes how the reader got the records. Inspect the records for the orbit source.
 
 SDN-AP uses the SDK's direct interface for element ingestion and flight. All the series for one request
 come back together without going through the threaded command host’s 16 MiB output buffer. The module’s
@@ -95,6 +115,57 @@ state limits, per-frame size limits and host memory limits still apply. The defa
 each series under its own theory. It does not choose one winning theory per satellite.
 
 ## Quick start
+
+### Run the installed examples
+
+In a shell at the root of your project, find the folder containing the Node entry. Use the command for your installation.
+
+```sh
+# @spacedatanetwork/sdn-js
+AP_DIR=$(node -p 'require("node:path").dirname(require.resolve("@spacedatanetwork/sdn-js/sdn-ap/node"))')
+```
+
+```sh
+# Direct GitHub installation of @spacedatanetwork/sdn-ap
+AP_DIR=$(node -p 'require("node:path").dirname(require.resolve("@spacedatanetwork/sdn-ap/node"))')
+```
+
+Run either command below with the same installed files. For a private gateway, append
+`--gateway "$GATEWAY_URL" --publisher "$PUBLISHER_PEER_ID"` with the URL and the trusted publisher's peer ID.
+Use `--start-ms` with a Unix timestamp in milliseconds to compare a fixed prediction window.
+
+```sh
+node "$AP_DIR/examples/catalog.mjs"
+node "$AP_DIR/examples/catalog.mjs" --wasmedge
+```
+
+This example requests up to 12 sets per stream and uses memory only. It prints the host, source,
+partial and refusal flags, set count and one SHA-256 digest per returned ephemeris. Compare the digests from both hosts with
+the same records and start time. A digest identifies the output bytes. It gives no measure of orbit accuracy.
+An unavailable gateway or an empty catalog gives an error. See [WasmEdge](#wasmedge) for native host requirements.
+
+### Run the WebAssembly examples in 13 languages
+
+Set `AP_DIR` above, then choose a new folder. The command writes a self-contained
+copy of the examples with the evaluator from this installation. It refuses an
+existing folder. Your first run needs network access for the pinned development
+dependencies. The examples use synthetic inputs and contact no catalog.
+
+```sh
+node "$AP_DIR/examples/languages.mjs" sdn-ap-lab
+cd sdn-ap-lab/examples
+node run-all.e2e.mjs --only js,module
+```
+
+The JavaScript run checks the module, its provenance, notices and licenses, then
+compares the returned OEM bytes with the reference. The three inputs are two XP
+element sets and one GP set. This checks the ABI and decoding. It does not measure
+orbit accuracy or generate AP records.
+
+Open `README.md` in that directory for the required toolchains. Replace `js`
+with a binding ID to compare its output with JavaScript. The IDs are `cpp`,
+`cs`, `dart`, `go`, `java`, `js`, `kt`, `lob`, `php`, `py`, `rs`, `sw`
+and `ts`. Run `node run-all.e2e.mjs` to check every language.
 
 ### Supplied element sets
 
@@ -119,6 +190,12 @@ With a bundler nothing else is needed. Without one, map the bare imports (`flatb
 `spacedatastandards.org/`) to the installed files with an import map, as `test/browser.e2e.mjs` does. The page must be
 cross-origin isolated (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`): SDN-AP and FFM
 share memory between threads.
+
+For offline use, reopen the same origin in the same persistent browser profile. A temporary or private context can
+lose its OPFS files while a long calculation is running. Browser storage may also be cleared or evicted. Call
+`await sdnAp.restore()` to read the local cache without contacting the network. Check `epochStoreLoaded` and
+`sets` on the returned status before requesting any ephemerides. An empty cache means the client has no local
+elements. Obtain a fresh verified publication when connected. A restored cache alone does not establish freshness.
 
 To feed sets from an sdn-js node's datasync instead of a gateway, pass `transport`: any object with
 `pull() -> { omm, ocm, notices, peerId } | null`, where `omm` is a size-prefixed `$OMM` stream (the SGP4 lane), `ocm` a
@@ -151,10 +228,7 @@ import { createSdnAp } from "@spacedatanetwork/sdn-ap";
 const sdnAp = await createSdnAp({ lane: "wasmedge" });
 ```
 
-```sh
-npm install github:DigitalArsenal/sdn-ap-pkg
-node examples/wasmedge.mjs https://<gateway>   # from a repository checkout
-```
+Use the [installed catalog example](#run-the-installed-examples) with `--wasmedge`.
 
 `lane: "wasmedge"` runs the same `.wasm` files on native WasmEdge 0.16.4 through the module SDK's wasi-threads
 runner (the node's pin). The first run builds that runner from the SDK's pinned, patched WasmEdge source (git, cmake and
@@ -180,7 +254,15 @@ const oem = await sdnAp.propagateFfm({ state: read("state.opm") });   // one $OE
 await sdnAp.close();
 ```
 
-`examples/ffm.mjs` is this program with the files named on its command line.
+To run the installed FFM example, [set `AP_DIR`](#run-the-installed-examples) and supply
+your own state and environment files in the order shown. The command prints the size
+and SHA-256 digest of the returned OEM. It works without a gateway.
+
+```sh
+node "$AP_DIR/examples/ffm.mjs" state.opm de440s.bsp eop.bin spw.bin
+```
+
+Append `wasmedge` to use the native host.
 
 #### Browser
 
@@ -326,6 +408,35 @@ replay, pass `configuration: buildConfiguration({ cacheDays: 0 })` to the
 propagation call. Sync cannot restore data it already expired. Check the age
 of those elements before using their predictions.
 
+## Every object at one instant
+
+`positions()` gives the state of every loaded object at one time, fast enough to call on every frame of a display.
+
+```js
+await sdnAp.prepare({ time: Date.now(), aheadSeconds: 600 });
+const { count, noradIds, states, status } = sdnAp.positions({ time: Date.now(), frame: "ECEF" });
+// object i: x = states[i], y = states[count + i], z = states[2 * count + i], then vx, vy, vz
+```
+
+It reads short polynomials of SDN-AP's own states. They are built from the full theory, the same one `propagate()` runs.
+
+- **Ready at once.** A catalog record can carry its polynomials in `DERIVED_EPHEMERIS`. The reader checks that they belong to
+  this module file and to that record, and uses them without any building. Anything else is ignored.
+- **`prepare()`** builds the ones that are missing, a few milliseconds at a time, so a page stays responsive. It resolves with
+  `{ done, pending, built }`. Pass an `AbortSignal` as `signal` to stop early.
+- **A polynomial covers a short time.** Call `prepare()` again as the clock moves on. `aheadSeconds` (at most 2,880) builds the
+  next ones early.
+- **`status`** has one value per object: `POSITION_STATUS.ready`, `pending` (call `prepare()`) or `refused`. States that are not
+  ready are `NaN`.
+- **`objects()`** names the entries in the same order: `noradId`, `objectId`, `name`, `theory`, `originator`.
+- SGP4 and SGP4-XP sets answer in the same call. They are propagated directly.
+
+`TEME` states are in km and km/s, `ECEF` states in m and m/s. Covariance is not included. Both calls need the module in this
+process, so the WasmEdge lane does not offer them.
+
+Publishers: build polynomials with `sdnap_set_full_precision(1)` on this module file, and write each record with its size prefix in
+one step. A prefix added afterwards breaks the 8-byte alignment, and the reader then ignores the polynomials.
+
 ## Long-term studies (`sdn-ap-history` and `sdn-ap-study`)
 
 Two commands support reproducible multi-month studies without network access or wall-clock dependence:
@@ -380,8 +491,7 @@ Repeated runs on the same archived records or daily history slices (and across `
 ## Provenance
 
 - The gateway transport requires a verified `$PNV` entry for each lane and checks the embedded `$PNM` Ed25519
-  signature independently. The default pins the catalog publisher peer and its public signing key from
-  [the catalog publisher verification](https://github.com/DigitalArsenal/spacedatanetwork-stack/issues/1698#issuecomment-7456049629).
+  signature independently. The default pins the catalog publisher peer and its public signing key.
   A different issuer requires an explicit `publisher`. Use the lowercase SHA-256 of the 32 raw public key bytes
   for `signingKeySHA256`. Only a peer whose ID embeds that Ed25519 key may omit the fingerprint.
 - A generation contains one GP `OMM.fbs` stream and one combined XP and AP `OCM.fbs` stream. Both use the same

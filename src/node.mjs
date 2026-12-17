@@ -48,4 +48,6 @@ export async function createSdnAp(options = {}) {
 }
 export { catalogLanes, fileCache, memoryCache, gatewayTransport, laneTransport };
 export { buildConfiguration, readConfiguration } from "./config.mjs";
+export { POSITION_STATUS } from "./positions.mjs";
+export { getDocumentation } from "./documentation.mjs";
 export { listenSeedServer, seedRoutes } from "./seed-server.mjs";

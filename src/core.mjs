@@ -20,7 +20,8 @@ import { buildConfiguration, readConfiguration } from "./config.mjs";
 import { DAY_MS, concat, frameChunks, isoOf, readQrp, sizePrefix, sizePrefixed, windowRequest } from "./frames.mjs";
 import { gatewayTransport } from "./gateway.mjs";
 import { check, received, sameBytes, sendPort } from "./invoke.mjs";
-import { CALLS } from "./modules.mjs";
+import { CALLS, MODULES } from "./modules.mjs";
+import { createPositions } from "./positions.mjs";
 
 const MAX_NOTICES = 16;
 const LANES = Object.freeze(["OMM", "OCM"]);
@@ -130,6 +131,7 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
   // load_epochs sends no $PCF when the settings are the defaults
   const loadConfiguration = sameBytes(configuration, buildConfiguration()) ? null : configuration;
   let held = { omm: null, ocm: null, notices: [] };
+  const fast = createPositions(hosts.ap, MODULES.ap.canonical); // null where the host runs the module outside this process
   let flight = null;   // the $OCM stream the epoch store holds: the $OMM lane ingested, then the $OCM lane
   let loadedFrom = null;
   let seedBatch = null;
@@ -157,7 +159,9 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
     const ocm = await ingest(window);
     if (ocm) {
       const call = CALLS.ap.loadEpochs;
+      fast?.bind(loadConfiguration);
       check(await hosts.ap.invoke({ methodId: call.methodId, inputs: [...(loadConfiguration ? [sendPort(call, "configuration", loadConfiguration)] : []), ...frames(call, "ocm", ocm)] }), "SDN-AP load_epochs");
+      fast?.release();
     }
     flight = ocm;
     loadedFrom = key;
@@ -206,12 +210,15 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
     if (changed) await cache.write(next);
     held = next;
     const partial = summaries.some((q) => q.PARTIAL);
+    // The sync module marks both a cap and a rejection as partial. An accepted
+    // notice still identifies a peer pull when the local window is capped.
+    const refused = Boolean(offline || (pulled && partial && accepted.length === 0));
     if (pulled && !partial) seedBatch = pulled.seed ?? null;
     const lane = (i) => ({ kept: summaries[i].RECORD_COUNT, added: Number(summaries[i].STORED), partial: Boolean(summaries[i].PARTIAL), expireBeforeMs: Number(expires[i].TO_EPOCH_MS), message: summaries[i].MESSAGE });
     last = {
-      source: pulled && !partial ? "peer" : held.omm || held.ocm ? "cache" : "none",
+      source: pulled && !refused ? "peer" : held.omm || held.ocm ? "cache" : "none",
       peer: pulled?.peerId ?? null,
-      kept: summaries.reduce((n, q) => n + q.RECORD_COUNT, 0), added: summaries.reduce((n, q) => n + Number(q.STORED), 0), refused: Boolean(offline || (pulled && partial && accepted.length === 0)),
+      kept: summaries.reduce((n, q) => n + q.RECORD_COUNT, 0), added: summaries.reduce((n, q) => n + Number(q.STORED), 0), refused,
       partial: Boolean(offline || partial || pulled?.unavailable?.length), issued: pulled?.issued ?? null,
       offline: offline ? String(offline.message ?? offline) : null, at: nowMs, lanes: { omm: lane(0), ocm: lane(1) },
     };
@@ -227,6 +234,12 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
     const timed = withOutputTimes(use, { startMs, stopMs: startMs + hours * 3_600_000, stepSeconds: stepSeconds ?? (output.stepSeconds || 600), frame: frame ?? (output.frame === "UNSPECIFIED" ? "TEME" : output.frame) });
     const call = CALLS.ap.propagateEpochs;
     return hosts.ap.invoke({ methodId: call.methodId, inputs: [sendPort(call, "configuration", timed), ...frames(call, "ocm", flight)] });
+  }
+
+  function positionsReader() {
+    if (!fast) throw new Error("positions() needs SDN-AP in this process; use propagate() with the WasmEdge lane");
+    if (!flight) throw new Error("no element sets yet: call sync() or start() first");
+    return fast;
   }
 
   return {
@@ -251,6 +264,17 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
     },
     /// Same call, with the native per-series refusals returned alongside successful ephemerides.
     async propagateCatalog(options) { return catalogResult(await request(options)); },
+    /// Builds the polynomials positions() reads at `time` (now) and `aheadSeconds` later (0; at most 2880), yielding every few
+    /// milliseconds. Polynomials that came inside the records are used as they are, so a catalog that carries them is ready
+    /// at once. Resolves with { done, pending, built }. Pass a signal to stop early.
+    async prepare(options) { return positionsReader().prepare(options); },
+    /// Every loaded object at one `time` (now) in `frame` ("TEME": km, km/s; "ECEF": m, m/s):
+    /// { time, frame, count, noradIds, states, status }. states holds count doubles each of x, y, z, vx, vy, vz, NaN
+    /// where status (POSITION_STATUS) is not ready. Meant to be called every frame, after prepare().
+    positions(options) { return positionsReader().positions(options); },
+    /// The objects positions() answers for, in its order: { noradId, objectId, name, theory, originator }. An object with SGP4,
+    /// SGP4-XP and SDN-AP sets is three entries.
+    objects() { return positionsReader().objects(flight); },
     /// Propagates one state (an $OPM or $OEM record) with FFM, the full force model, to a grid and returns one $OEM. Forces
     /// come from a $PCF (buildFfmConfiguration, `@spacedatanetwork/sdn-ap/ffm`), the kernel, Earth orientation and space
     /// weather from `environment`; ffm.mjs describes the grid options. FFM works without sync().
