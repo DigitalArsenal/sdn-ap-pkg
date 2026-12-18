@@ -438,7 +438,8 @@ It reads short polynomials of SDN-AP's own states. They are built from the full 
 - **\`status\`** has one value per object: \`POSITION_STATUS.ready\`, \`pending\` (call \`prepare()\`) or \`refused\`. States that are not
   ready are \`NaN\`.
 - **\`objects()\`** names the entries in the same order: \`noradId\`, \`objectId\`, \`name\`, \`theory\`, \`originator\`.
-- SGP4 and SGP4-XP sets answer in the same call. They are propagated directly.
+- SGP4 and SGP4-XP sets answer in the same call. They are propagated directly, and so is an SDN-AP object at a time no
+  polynomial serves (a highly eccentric orbit near perigee, say).
 
 \`TEME\` states are in km and km/s, \`ECEF\` states in m and m/s. Covariance is not included. Both calls need the module in this
 process, so the WasmEdge lane does not offer them.
