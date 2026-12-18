@@ -12,8 +12,11 @@ import { sizePrefixed } from "./frames.mjs";
 /// One status per object: "ready", "pending" (its polynomial for this time is not built: call prepare) or "refused".
 export const POSITION_STATUS = Object.freeze({ ready: 0, pending: 1, refused: 2 });
 const FRAMES = Object.freeze({ TEME: 0, ECEF: 3 });
-// The module's answers: 1 no polynomial for this time, 2 not served from polynomials (read directly), others a refusal.
-const PENDING = 1, DIRECT = 2, SLICE_MS = 8, AHEAD_LIMIT_S = 48 * 60;
+// The module's answers: 1 no polynomial for this time; 2 not served from polynomials, 3 AP refuses somewhere in the window that
+// holds this time, 4 no window meets the tolerance there: on 2 to 4 AP's own entry is asked and its answer stands (SPEC 19);
+// others are a refusal.
+const PENDING = 1, SLICE_MS = 8, AHEAD_LIMIT_S = 48 * 60;
+const direct = (c) => c >= 2 && c <= 4;
 /// The most threads SDN-AP's pool starts (its kMaxThreads).
 export const POOL_THREADS = 16;
 // Rows one refill builds: under 8 the module builds them on the calling thread alone; with a pool, about four rows a thread
@@ -122,7 +125,8 @@ export function createPositions(host, moduleHash, { pool = () => 0 } = {}) {
       return { done: pending === 0, pending, built, threads };
     },
     /// Every object at `time`: states is count doubles each of x, y, z, then vx, vy, vz (TEME: km and km/s; ECEF: m and m/s),
-    /// NaN where status is not ready. SGP4 and SGP4-XP sets are propagated directly.
+    /// NaN where status is not ready. SGP4 and SGP4-XP sets are propagated directly, and so is an SDN-AP object at a time no
+    /// polynomial serves (a highly eccentric orbit near perigee, say).
     positions({ time = Date.now(), frame = "TEME" } = {}) {
       if (!(frame in FRAMES)) throw new Error(`unknown frame ${frame}; use TEME or ECEF`);
       const at = julian(time), { count, noradIds, planes, status } = opened();
@@ -130,9 +134,9 @@ export function createPositions(host, moduleHash, { pool = () => 0 } = {}) {
       const states = new Float64Array(host.memory.buffer, planes, 6 * count).slice();
       const codes = new Int32Array(host.memory.buffer, status, count).slice();
       for (let first = 0; first < count;) {
-        if (codes[first] !== DIRECT) { first += 1; continue; }
+        if (!direct(codes[first])) { first += 1; continue; }
         let end = first + 1;
-        while (end < count && codes[end] === DIRECT) end += 1;
+        while (end < count && direct(codes[end])) end += 1;
         const n = end - first;
         code(x.sdnap_epochs_at(at[0], at[1], first, n, FRAMES[frame], planes, status, 0), "propagation");
         const run = new Float64Array(host.memory.buffer, planes, 6 * n), runCodes = new Int32Array(host.memory.buffer, status, n);
