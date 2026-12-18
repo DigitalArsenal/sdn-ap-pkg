@@ -65,7 +65,12 @@ export function createPositions(host, moduleHash, { pool = () => 0 } = {}) {
     if (open) return open;
     const count = x.sdnap_epochs_count();
     if (!count) throw new Error("no element sets yet: call sync() or start() first");
-    code(x.sdnap_frames_open(0, 0), "frames");
+    // Twice the module's recommended budget, room for two cells an object (SPEC 19.6). Records issued together turn their
+    // 48-minute windows together, so a look-ahead across that turn needs the next cell of every object at once. At the
+    // recommended budget the slab filled: prepare() stopped with rows pending, and after the turn 25,840 of the 32,951
+    // published AP objects waited for another prepare().
+    const recommended = x.sdnap_frames_recommended_budget(0);
+    code(x.sdnap_frames_open(recommended > 0 ? 2 * recommended : 0, 0), "frames");
     const noradIds = new Uint32Array(count);
     for (let i = 0; i < count; i += 1) {
       code(x.sdnap_epochs_series(i, scratch, 0, 0), "series");

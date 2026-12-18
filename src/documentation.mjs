@@ -434,7 +434,8 @@ It reads short polynomials of SDN-AP's own states. They are built from the full 
   responsive. In Node it builds them on SDN-AP's own thread pool (\`threads\`) and yields after every few rows. It resolves with
   \`{ done, pending, built, threads }\`. Pass an \`AbortSignal\` as \`signal\` to stop early.
 - **A polynomial covers a short time.** Call \`prepare()\` again as the clock moves on. \`aheadSeconds\` (at most 2,880) builds the
-  next ones early.
+  next ones early. The store has room for two polynomials an object, so a look-ahead also works when every record was issued at
+  the same time and all of them need their next polynomial at once (about 72 MB of SDN-AP's memory for the published catalog).
 - **\`status\`** has one value per object: \`POSITION_STATUS.ready\`, \`pending\` (call \`prepare()\`) or \`refused\`. States that are not
   ready are \`NaN\`.
 - **\`objects()\`** names the entries in the same order: \`noradId\`, \`objectId\`, \`name\`, \`theory\`, \`originator\`.
