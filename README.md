@@ -373,6 +373,7 @@ Other options, none of them settings of the propagator:
 | `horizonHours` | `24` | How far past its start `propagate()` and `propagateFfm()` sample. |
 | `environment` | none | FFM's `kernel`, `earthOrientation` and `spaceWeather`. |
 | `lane` (Node) | `"browser"` | `"wasmedge"` for native WasmEdge. |
+| `threads` (Node) | cores less one, at most 16 | SDN-AP's own thread pool for `prepare()`, started at its first call. The results are the same bytes at any count. `propagate()` then runs on a second SDN-AP instance without a pool. `0` builds on the calling thread, as browsers do. |
 
 Calls: `sync()` (its result counts both lanes and gives each in `lanes.omm` and `lanes.ocm`), `start()`, `status()`, `restore()`
 (load the cache without the network), `propagate({ startMs, horizonHours, stepSeconds, frame, configuration })` (the start
@@ -423,8 +424,9 @@ It reads short polynomials of SDN-AP's own states. They are built from the full 
 
 - **Ready at once.** A catalog record can carry its polynomials in `DERIVED_EPHEMERIS`. The reader checks that they belong to
   this module file and to that record, and uses them without any building. Anything else is ignored.
-- **`prepare()`** builds the ones that are missing, a few milliseconds at a time, so a page stays responsive. It resolves with
-  `{ done, pending, built }`. Pass an `AbortSignal` as `signal` to stop early.
+- **`prepare()`** builds the ones that are missing. In a browser it works a few milliseconds at a time, so a page stays
+  responsive. In Node it builds them on SDN-AP's own thread pool (`threads`) and yields after every few rows. It resolves with
+  `{ done, pending, built, threads }`. Pass an `AbortSignal` as `signal` to stop early.
 - **A polynomial covers a short time.** Call `prepare()` again as the clock moves on. `aheadSeconds` (at most 2,880) builds the
   next ones early.
 - **`status`** has one value per object: `POSITION_STATUS.ready`, `pending` (call `prepare()`) or `refused`. States that are not

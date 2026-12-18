@@ -24,7 +24,7 @@ import { DAY_MS, concat, frameChunks, isoOf, readQrp, sizePrefix, sizePrefixed, 
 import { gatewayTransport } from "./gateway.mjs";
 import { check, received, sameBytes, sendPort } from "./invoke.mjs";
 import { CALLS, MODULES } from "./modules.mjs";
-import { createPositions } from "./positions.mjs";
+import { POOL_THREADS, createPositions } from "./positions.mjs";
 
 const MAX_NOTICES = 16;
 const LANES = Object.freeze(["OMM", "OCM"]);
@@ -199,15 +199,30 @@ function catalogResult(result) {
 /// EPOCH_STORE table sets the cache days, the selection and the blend, its THEORY and OUTPUT the propagation; default:
 /// buildConfiguration()), limit (cap on kept sets, 0 = none), mergeBytes (input bytes per element-sync call; MERGE_BYTES), intervalMs (30 min), horizonHours (24: how far past the
 /// start propagate() samples), now, environment (FFM's kernel, earthOrientation and spaceWeather; see ffm.mjs). hosts.ffm is a
-/// function that opens FFM's module host when propagateFfm first needs it.
-export function createSdnApCore({ hosts, cache, transport, configuration = buildConfiguration(), limit = 0, mergeBytes = MERGE_BYTES, intervalMs = 30 * 60_000, horizonHours = 24, now = Date.now, environment = {} }) {
+/// function that opens FFM's module host when propagateFfm first needs it. threads (0): SDN-AP's own thread pool for prepare(),
+/// started at its first call; the results are the same bytes at any count. hosts.flight opens another SDN-AP host, without a
+/// pool, for propagate() once the pool runs (without it, propagate() runs on hosts.ap).
+export function createSdnApCore({ hosts, cache, transport, configuration = buildConfiguration(), limit = 0, mergeBytes = MERGE_BYTES, intervalMs = 30 * 60_000, horizonHours = 24, now = Date.now, environment = {}, threads = 0 }) {
   const settings = readConfiguration(configuration);
   const cacheDays = settings.cacheDays;
   if (!(cacheDays > 0)) throw new Error("EPOCH_STORE.CACHE_DAYS must be positive");
   // load_epochs sends no $PCF when the settings are the defaults
   const loadConfiguration = sameBytes(configuration, buildConfiguration()) ? null : configuration;
   let held = { omm: null, ocm: null, notices: [] };
-  const fast = createPositions(hosts.ap, MODULES.ap.canonical); // null where the host runs the module outside this process
+  // SDN-AP's own pool (sdnap_threads, at most POOL_THREADS): started once, while the module is idle, by the first prepare(). A
+  // host that runs the module outside this process keeps its own threads. The pool cannot be stopped and every later call of
+  // that instance uses it, but on the pool propagate_epochs exhausts the module's memory on wide AP sets (a few thousand
+  // published objects suffice), so propagate() then runs on a second instance that never starts one.
+  let pooled = null, flightHost = null;
+  const pool = () => {
+    if (pooled === null) {
+      const start = hosts.ap.instance?.exports?.sdnap_threads;
+      const started = threads > 0 && typeof start === "function" ? start(Math.min(threads, POOL_THREADS)) : 0;
+      pooled = started > 0 ? started : 0;
+    }
+    return pooled;
+  };
+  const fast = createPositions(hosts.ap, MODULES.ap.canonical, { pool }); // null where the host runs the module outside this process
   let flight = null;   // the $OCM stream the epoch store holds: the $OMM lane ingested, then the $OCM lane
   let loadedFrom = null;
   let seedBatch = null;
@@ -328,7 +343,8 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
     const output = readConfiguration(use);
     const timed = withOutputTimes(use, { startMs, stopMs: startMs + hours * 3_600_000, stepSeconds: stepSeconds ?? (output.stepSeconds || 600), frame: frame ?? (output.frame === "UNSPECIFIED" ? "TEME" : output.frame) });
     const call = CALLS.ap.propagateEpochs;
-    return hosts.ap.invoke({ methodId: call.methodId, inputs: [sendPort(call, "configuration", timed), ...frames(call, "ocm", flight)] });
+    const host = pooled > 0 && hosts.flight ? await (flightHost ??= hosts.flight()) : hosts.ap;
+    return host.invoke({ methodId: call.methodId, inputs: [sendPort(call, "configuration", timed), ...frames(call, "ocm", flight)] });
   }
 
   function positionsReader() {
@@ -361,7 +377,7 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
     async propagateCatalog(options) { return catalogResult(await request(options)); },
     /// Builds the polynomials positions() reads at `time` (now) and `aheadSeconds` later (0; at most 2880), yielding every few
     /// milliseconds. Polynomials that came inside the records are used as they are, so a catalog that carries them is ready
-    /// at once. Resolves with { done, pending, built }. Pass a signal to stop early.
+    /// at once. Resolves with { done, pending, built, threads }. Pass a signal to stop early.
     async prepare(options) { return positionsReader().prepare(options); },
     /// Every loaded object at one `time` (now) in `frame` ("TEME": km, km/s; "ECEF": m, m/s):
     /// { time, frame, count, noradIds, states, status }. states holds count doubles each of x, y, z, vx, vy, vz, NaN
@@ -377,6 +393,11 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
       ffm ??= import("./ffm.mjs").then((m) => m.createFfm({ open: hosts.ffm, environment, horizonHours }));
       return (await ffm).propagate(options);
     },
-    async close() { this.stop(); await hosts.sync.destroy?.(); await hosts.ap.destroy?.(); if (ffm) await (await ffm).close(); },
+    async close() {
+      this.stop();
+      await hosts.sync.destroy?.(); await hosts.ap.destroy?.();
+      if (flightHost) await (await flightHost).destroy?.();
+      if (ffm) await (await ffm).close();
+    },
   };
 }

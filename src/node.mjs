@@ -12,6 +12,7 @@ import { catalogLanes, createSdnApCore, laneTransport } from "./core.mjs";
 import { fileCache, memoryCache } from "./cache.mjs";
 import { gatewayTransport } from "./gateway.mjs";
 import { HOSTING, moduleUrl, verified } from "./modules.mjs";
+import { POOL_THREADS } from "./positions.mjs";
 
 let runner = null;
 // The WasmEdge runner: the named binary, else SDM_WASMEDGE_RUNNER_BINARY, else the SDK builds its wasi-threads runner
@@ -38,16 +39,21 @@ export async function openModuleHost(name, { lane = "browser", wasmEdgeRunnerBin
 
 /// options: lane ("browser": the SDK host in Node; "wasmedge": native WasmEdge), cacheDir (~/.cache/sdn-ap), cache (a
 /// cache object, or "memory"), transport (default: the SDN gateway), gateways, configuration (a $PCF), limit, intervalMs,
-/// environment (FFM's kernel, earthOrientation and spaceWeather).
+/// environment (FFM's kernel, earthOrientation and spaceWeather), threads (SDN-AP's pool for prepare(): this machine's
+/// cores less one, at most 16; 0 for the calling thread alone).
 export async function createSdnAp(options = {}) {
   const lane = options.lane ?? "browser";
   const cache = options.cache === "memory" ? memoryCache() : options.cache ?? fileCache({ directory: options.cacheDir ?? path.join(os.homedir(), ".cache", "sdn-ap"), fs, path });
   const transport = options.transport === undefined ? laneTransport(options.gateways, options.publisher) : options.transport;
-  const hosts = { sync: await openModuleHost("sync", { lane, ...options }), ap: await openModuleHost("ap", { lane, ...options }), ffm: () => openModuleHost("ffm", { lane, ...options }) };
-  return createSdnApCore({ ...options, hosts, cache, transport });
+  const hosts = {
+    sync: await openModuleHost("sync", { lane, ...options }), ap: await openModuleHost("ap", { lane, ...options }),
+    flight: () => openModuleHost("ap", { lane, ...options }), ffm: () => openModuleHost("ffm", { lane, ...options }),
+  };
+  const threads = options.threads ?? Math.min(POOL_THREADS, Math.max(0, (os.availableParallelism?.() ?? os.cpus().length) - 1));
+  return createSdnApCore({ ...options, threads, hosts, cache, transport });
 }
 export { catalogLanes, fileCache, memoryCache, gatewayTransport, laneTransport };
 export { buildConfiguration, readConfiguration } from "./config.mjs";
-export { POSITION_STATUS } from "./positions.mjs";
+export { POOL_THREADS, POSITION_STATUS } from "./positions.mjs";
 export { getDocumentation } from "./documentation.mjs";
 export { listenSeedServer, seedRoutes } from "./seed-server.mjs";

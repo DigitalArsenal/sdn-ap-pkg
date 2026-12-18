@@ -14,6 +14,10 @@ export const POSITION_STATUS = Object.freeze({ ready: 0, pending: 1, refused: 2 
 const FRAMES = Object.freeze({ TEME: 0, ECEF: 3 });
 // The module's answers: 1 no polynomial for this time, 2 not served from polynomials (read directly), others a refusal.
 const PENDING = 1, DIRECT = 2, SLICE_MS = 8, AHEAD_LIMIT_S = 48 * 60;
+/// The most threads SDN-AP's pool starts (its kMaxThreads).
+export const POOL_THREADS = 16;
+// Rows one refill builds: under 8 the module builds them on the calling thread alone; with a pool, about four rows a thread
+// (the module's batch is at most 128), so a call holds the calling thread for a few rows' time.
 
 const julian = (ms) => {
   if (!Number.isFinite(ms)) throw new Error("time must be milliseconds since 1970 (UTC)");
@@ -23,7 +27,8 @@ const julian = (ms) => {
 const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /// moduleHash (hex): the SHA-256 of the module as it is instantiated, without its signature trailer. Polynomials name it.
-export function createPositions(host, moduleHash) {
+/// pool: a function that starts SDN-AP's thread pool if it is not started and returns its threads (0: none).
+export function createPositions(host, moduleHash, { pool = () => 0 } = {}) {
   const x = host.instance?.exports;
   if (typeof x?.sdnap_frames_at !== "function") return null;
   const digest = Uint8Array.from(moduleHash.match(/../g), (byte) => Number.parseInt(byte, 16));
@@ -97,23 +102,24 @@ export function createPositions(host, moduleHash) {
 
   return {
     bind, release, objects,
-    /// Builds the polynomials `time` needs (and `aheadSeconds` later, at most 48 minutes), yielding to other work every few
-    /// milliseconds. Resolves with { done, pending, built }; pass a signal to stop early.
+    /// Builds the polynomials `time` needs (and `aheadSeconds` later, at most 48 minutes), yielding to other work between
+    /// refills: every few milliseconds on one thread, every few rows' time with the pool. Resolves with { done, pending, built,
+    /// threads } (threads: the pool's, 0 when the calling thread built them alone); pass a signal to stop early.
     async prepare({ time = Date.now(), aheadSeconds = 0, signal } = {}) {
       if (!(aheadSeconds >= 0 && aheadSeconds <= AHEAD_LIMIT_S)) throw new Error("aheadSeconds must be 0 to 2880");
-      const at = julian(time);
+      const at = julian(time), threads = pool(), rows = threads ? Math.min(128, 4 * (threads + 1)) : 4;
       let state = opened(), built = 0, stalled = false, pending = 0;
       do {
         const until = performance.now() + SLICE_MS;
         do {
           if (open !== state) state = opened(); // a sync replaced the catalog between two slices
-          code(x.sdnap_frames_refill(at[0], at[1], aheadSeconds, 4, 0, 0, scratch), "refill");
+          code(x.sdnap_frames_refill(at[0], at[1], aheadSeconds, rows, 0, 0, scratch), "refill");
           const r = new Int32Array(host.memory.buffer, scratch, 7);
           pending = r[0] + r[1]; built += r[2]; stalled = r[4] > 0;
         } while (pending && !stalled && performance.now() < until);
         if (pending && !stalled) await nextTask();
       } while (pending && !stalled && !signal?.aborted);
-      return { done: pending === 0, pending, built };
+      return { done: pending === 0, pending, built, threads };
     },
     /// Every object at `time`: states is count doubles each of x, y, z, then vx, vy, vz (TEME: km and km/s; ECEF: m and m/s),
     /// NaN where status is not ready. SGP4 and SGP4-XP sets are propagated directly.
