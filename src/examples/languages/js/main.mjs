@@ -44,8 +44,8 @@ import { OEM } from "spacedatastandards.org/lib/js/OEM/OEM.js";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const wasmPath = process.argv[2] ?? path.join(here, "..", "module", "sdn-ap.wasm");
 const outDir = process.argv[3] ?? path.join(here, "..", "out");
-// SDN-AP 0.7.24, the loadable module (its signed file, the dist of the modules repository, is SHA-256 eed4445bc309f17154849e30389b2c73363ddcb65685e16fd8159d4542b5e2fc).
-const MODULE_SHA256 = "8d53d8b830cfd2a4f3f864ad7e065dc9e3adf070cf64785e4a048c3aed3e6259";
+// SDN-AP 0.7.25, the loadable module (its signed file, the dist of the modules repository, is SHA-256 d13cc91369610f1fc75a08e33fe4008ca81359faed65009ebd674612f15271b9).
+const MODULE_SHA256 = "0e12afe4130d4d165c6f52deef481f91e23ba94dab0cae45d8c3662010fba2fb";
 
 // 1. Inputs: three synthetic element sets and one configuration.
 const SETS = [

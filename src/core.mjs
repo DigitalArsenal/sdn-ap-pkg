@@ -200,8 +200,8 @@ function catalogResult(result) {
 /// buildConfiguration()), limit (cap on kept sets, 0 = none), mergeBytes (input bytes per element-sync call; MERGE_BYTES), intervalMs (30 min), horizonHours (24: how far past the
 /// start propagate() samples), now, environment (FFM's kernel, earthOrientation and spaceWeather; see ffm.mjs). hosts.ffm is a
 /// function that opens FFM's module host when propagateFfm first needs it. threads (0): SDN-AP's own thread pool for prepare(),
-/// started at its first call; the results are the same bytes at any count. hosts.flight opens another SDN-AP host, without a
-/// pool, for propagate() once the pool runs (without it, propagate() runs on hosts.ap).
+/// started at its first call; the results are the same bytes at any count. hosts.flight opens another SDN-AP host, with a
+/// pool of the same size, for propagate() once the pool runs (without it, propagate() runs on hosts.ap).
 export function createSdnApCore({ hosts, cache, transport, configuration = buildConfiguration(), limit = 0, mergeBytes = MERGE_BYTES, intervalMs = 30 * 60_000, horizonHours = 24, now = Date.now, environment = {}, threads = 0 }) {
   const settings = readConfiguration(configuration);
   const cacheDays = settings.cacheDays;
@@ -211,17 +211,20 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
   let held = { omm: null, ocm: null, notices: [] };
   // SDN-AP's own pool (sdnap_threads, at most POOL_THREADS): started once, while the module is idle, by the first prepare(). A
   // host that runs the module outside this process keeps its own threads. The pool cannot be stopped and every later call of
-  // that instance uses it, but on the pool propagate_epochs exhausts the module's memory on wide AP sets (a few thousand
-  // published objects suffice), so propagate() then runs on a second instance that never starts one.
+  // that instance uses it. A propagate() of a whole catalog holds up to 1.3 GiB of the module's memory on 16 threads (SDN-AP
+  // 0.7.25 measured all 32,951 published AP objects at 1,321 MiB), and an instance has 2 GiB, which the frame store already
+  // shares: propagate() then runs on a second instance with a pool of its own, started when that instance opens.
   let pooled = null, flightHost = null;
+  const startPool = (host) => {
+    const start = host.instance?.exports?.sdnap_threads;
+    const started = threads > 0 && typeof start === "function" ? start(Math.min(threads, POOL_THREADS)) : 0;
+    return started > 0 ? started : 0;
+  };
   const pool = () => {
-    if (pooled === null) {
-      const start = hosts.ap.instance?.exports?.sdnap_threads;
-      const started = threads > 0 && typeof start === "function" ? start(Math.min(threads, POOL_THREADS)) : 0;
-      pooled = started > 0 ? started : 0;
-    }
+    if (pooled === null) pooled = startPool(hosts.ap);
     return pooled;
   };
+  const openFlight = async () => { const host = await hosts.flight(); startPool(host); return host; };
   const fast = createPositions(hosts.ap, MODULES.ap.canonical, { pool }); // null where the host runs the module outside this process
   let flight = null;   // the $OCM stream the epoch store holds: the $OMM lane ingested, then the $OCM lane
   let loadedFrom = null;
@@ -343,7 +346,7 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
     const output = readConfiguration(use);
     const timed = withOutputTimes(use, { startMs, stopMs: startMs + hours * 3_600_000, stepSeconds: stepSeconds ?? (output.stepSeconds || 600), frame: frame ?? (output.frame === "UNSPECIFIED" ? "TEME" : output.frame) });
     const call = CALLS.ap.propagateEpochs;
-    const host = pooled > 0 && hosts.flight ? await (flightHost ??= hosts.flight()) : hosts.ap;
+    const host = pooled > 0 && hosts.flight ? await (flightHost ??= openFlight()) : hosts.ap;
     return host.invoke({ methodId: call.methodId, inputs: [sendPort(call, "configuration", timed), ...frames(call, "ocm", flight)] });
   }
 

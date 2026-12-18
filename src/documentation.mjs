@@ -379,7 +379,7 @@ Other options, none of them settings of the propagator:
 | \`horizonHours\` | \`24\` | How far past its start \`propagate()\` and \`propagateFfm()\` sample. |
 | \`environment\` | none | FFM's \`kernel\`, \`earthOrientation\` and \`spaceWeather\`. |
 | \`lane\` (Node) | \`"browser"\` | \`"wasmedge"\` for native WasmEdge. |
-| \`threads\` (Node) | cores less one, at most 16 | SDN-AP's own thread pool for \`prepare()\`, started at its first call. The results are the same bytes at any count. \`propagate()\` then runs on a second SDN-AP instance without a pool. \`0\` builds on the calling thread, as browsers do. |
+| \`threads\` (Node) | cores less one, at most 16 | SDN-AP's own thread pool for \`prepare()\`, started at its first call. The results are the same bytes at any count. \`propagate()\` then runs on a second SDN-AP instance with a pool of the same size, so a whole catalog's flight and the frame store never share one module memory. \`0\` builds on the calling thread, as browsers do. |
 
 Calls: \`sync()\` (its result counts both lanes and gives each in \`lanes.omm\` and \`lanes.ocm\`), \`start()\`, \`status()\`, \`restore()\`
 (load the cache without the network), \`propagate({ startMs, horizonHours, stepSeconds, frame, configuration })\` (the start
