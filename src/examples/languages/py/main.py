@@ -53,8 +53,8 @@ import OEM  # noqa: E402
 
 WASM_PATH = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "module", "sdn-ap.wasm")
 OUT_DIR = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "..", "out")
-# SDN-AP 0.7.24, the loadable module (its signed file, the dist of the modules repository, is SHA-256 eed4445bc309f17154849e30389b2c73363ddcb65685e16fd8159d4542b5e2fc).
-MODULE_SHA256 = "8d53d8b830cfd2a4f3f864ad7e065dc9e3adf070cf64785e4a048c3aed3e6259"
+# SDN-AP 0.7.25, the loadable module (its signed file, the dist of the modules repository, is SHA-256 d13cc91369610f1fc75a08e33fe4008ca81359faed65009ebd674612f15271b9).
+MODULE_SHA256 = "0e12afe4130d4d165c6f52deef481f91e23ba94dab0cae45d8c3662010fba2fb"
 
 # 1. Inputs: three synthetic element sets and one configuration.
 # NORAD id, name, theory, mean motion (rev/day), e, i, RAAN, arg of perigee, mean anomaly (deg), then the theory's

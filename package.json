@@ -1,6 +1,6 @@
 {
   "name": "@spacedatanetwork/sdn-ap",
-  "version": "0.2.53",
+  "version": "0.2.54",
   "description": "Propagate SGP4, SGP4-XP and SDN-AP mean elements or run the Full Force Model in a browser, Node or WasmEdge. Sync from an SDN catalog or use a local cache.",
   "license": "PolyForm-Noncommercial-1.0.0",
   "author": "Edgesource Corporation",
