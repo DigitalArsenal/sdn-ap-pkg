@@ -26,8 +26,8 @@ def fatal(message:string):
     print(message)
     assert false
 
-// SDN-AP 0.7.26, the loadable module (its signed file, the dist of the modules repository, is SHA-256 30fda66964157b2ad03b98b1b03bc5e82719ee5d9ae3464392d86bddc6e6cfa5).
-let module_sha256 = "c9b9b3e49054c42d8ab7fd64b246cd7d5f7f0d221efce716c16a70aee9615790"
+// SDN-AP 0.7.27, the loadable module (its signed file, the dist of the modules repository, is SHA-256 fe64e81569ce4d5ee8209765d653031020708c03eca2c605ab178758c59d83a7).
+let module_sha256 = "8615000785510a162c9922072e81bab5bd1050b563a84752fd98fc092856056c"
 let args = command_line_arguments()
 let wasm_path = if args.length > 0: args[0] else: "../module/sdn-ap.wasm"
 let out_dir = if args.length > 1: args[1] else: "../out"
