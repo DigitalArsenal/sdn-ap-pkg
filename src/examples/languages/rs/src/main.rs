@@ -31,8 +31,8 @@ use spacedatastandards_org::RFM::main_generated::{CelestialFrame, CelestialFrame
 use spacedatastandards_org::TAB::main_generated::{payloadWireFormat, FlatBufferTypeRef, FlatBufferTypeRefArgs, TABArgs, TAB};
 use wasmtime::{Caller, Config, Engine, Linker, MemoryType, Module, SharedMemory, Store};
 
-// SDN-AP 0.7.26, the loadable module (its signed file, the dist of the modules repository, is SHA-256 30fda66964157b2ad03b98b1b03bc5e82719ee5d9ae3464392d86bddc6e6cfa5).
-const MODULE_SHA256: &str = "c9b9b3e49054c42d8ab7fd64b246cd7d5f7f0d221efce716c16a70aee9615790";
+// SDN-AP 0.7.27, the loadable module (its signed file, the dist of the modules repository, is SHA-256 fe64e81569ce4d5ee8209765d653031020708c03eca2c605ab178758c59d83a7).
+const MODULE_SHA256: &str = "8615000785510a162c9922072e81bab5bd1050b563a84752fd98fc092856056c";
 
 // 1. Inputs: three synthetic element sets and one configuration.
 struct ElementSet {
