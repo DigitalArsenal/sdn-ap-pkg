@@ -16,8 +16,8 @@
 use Google\FlatBuffers\ByteBuffer;
 use Google\FlatBuffers\FlatbufferBuilder;
 
-// SDN-AP 0.7.27, the loadable module (its signed file, the dist of the modules repository, is SHA-256 fe64e81569ce4d5ee8209765d653031020708c03eca2c605ab178758c59d83a7).
-const MODULE_SHA256 = '8615000785510a162c9922072e81bab5bd1050b563a84752fd98fc092856056c';
+// SDN-AP 0.7.27, the loadable module (its signed file, the dist of the modules repository, is SHA-256 86d672f44fc59ba4390896c8fca6ef5d003799974af492a984b11e982e7ae4c8).
+const MODULE_SHA256 = '6fce59106facf4456ff62386184170526cac3ec0523765a69e2cd2db9777f321';
 $wasmPath = $argv[1] ?? __DIR__ . '/../module/sdn-ap.wasm';
 $outDir = $argv[2] ?? __DIR__ . '/../out';
 

@@ -85,7 +85,7 @@ async function readBatch(res, standard) {
 }
 
 export function gatewayTransport({ gateways = DEFAULT_GATEWAYS, peers, publisher = CATALOG_PUBLISHER, standard = "omm", fetch: fetchImpl = globalThis.fetch, timeoutMs = 20_000 } = {}) {
-  if (!["omm", "ocm"].includes(standard)) throw new Error("expected omm or ocm");
+  if (!["omm", "ocm", "ppe"].includes(standard)) throw new Error("expected omm, ocm or ppe");
   if (!publisher?.peerId) throw new Error("a trusted catalog publisher is required");
   const get = url => request(fetchImpl, url, timeoutMs);
   const readRecord = async (url, id) => firstRecord(await bytes(await get(url)), id);
@@ -113,7 +113,8 @@ export function gatewayTransport({ gateways = DEFAULT_GATEWAYS, peers, publisher
               const publication = await verifyPublication({ ...batch, notice, peerId, standard, publisher,
                 nowMs: now(), cacheDays, cached });
               const seed = standard === "omm" ? { ...publication, wire: batch.wire, count: batch.count } : null;
-              return { omm: batch.compact(), notice: publication.notice, issued: publication.issued, peerId, gateway, seed };
+              const records = batch.compact();
+              return { [standard]: records, ...(standard === "ppe" ? {} : { omm: records }), notice: publication.notice, issued: publication.issued, peerId, gateway, seed };
             } catch (error) { lastError = error; }
           }
         } catch (error) { lastError = error; }

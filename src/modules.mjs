@@ -6,7 +6,7 @@
 // own. Each is checked on load against sha256, the whole file its dist is (for a signed dist the bundle: the module section, then the
 // signature trailer); canonical is the module's identity, the SHA-256 of the module with its sds.* sections stripped, which is what a signature covers; the SDK host loads the module section; tools/rebundle-modules.mjs rewrites these entries.
 export const MODULES = Object.freeze({
-  ap: { file: "sdn-ap.wasm", sha256: "fe64e81569ce4d5ee8209765d653031020708c03eca2c605ab178758c59d83a7", canonical: "8615000785510a162c9922072e81bab5bd1050b563a84752fd98fc092856056c", id: "com.spacedatanetwork.sdn-ap-propagator", version: "0.7.27" },
+  ap: { file: "sdn-ap.wasm", sha256: "86d672f44fc59ba4390896c8fca6ef5d003799974af492a984b11e982e7ae4c8", canonical: "6fce59106facf4456ff62386184170526cac3ec0523765a69e2cd2db9777f321", id: "com.spacedatanetwork.sdn-ap-propagator", version: "0.7.27" },
   sync: { file: "sdn-element-sync.wasm", sha256: "63c8a890499c821d044bbfa72299f3b8220c55a0424d9be00ca02b569bbc37d9", canonical: "516498ce8e6ba0745bc37d872062936d54ec3cc66681ac535fda7e282e04b8f6", id: "com.digitalarsenal.data-source.sdn-element-sync", version: "0.2.2" },
   ffm: { file: "ffm.wasm", sha256: "8d48501cf12c06de0e0d13668fd4339a0c65925b2dd2ddd45e538f850d135274", canonical: "04d9b30ad176fc966bf84ee5edeb9fc77e24d7966deaaf545a7b44241fe08cfb", id: "com.orbpro.ffm", version: "2.5.0" },
 });
