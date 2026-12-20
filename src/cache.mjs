@@ -9,28 +9,36 @@
 // The window is replaced as a whole, so expiry by epoch is the module's merge, not a sweep over stored rows.
 import { concat, sizePrefix, sizePrefixed } from "./frames.mjs";
 
-const EMPTY = Object.freeze({ omm: null, ocm: null, notices: [] });
+const EMPTY = Object.freeze({ omm: null, ocm: null, ppe: null, notices: [] });
 export function memoryCache() {
   let held = EMPTY;
-  return { kind: "memory", async read() { return held; }, async write(next) { held = { omm: next.omm, ocm: next.ocm, notices: [...next.notices] }; }, async clear() { held = EMPTY; } };
+  return { kind: "memory", async read() { return held; }, async write(next) { held = { omm: next.omm ?? null, ocm: next.ocm ?? null, ppe: next.ppe ?? null, notices: [...next.notices] }; }, async clear() { held = EMPTY; } };
 }
 
-// one blob: the two lane lengths (uint32, little-endian), the $OMM lane, the $OCM lane, then the notices size-prefixed, so a
-// half-written cache can never pair a window with other notices and an empty lane keeps its place
+// one blob: the three lane lengths (uint32, little-endian: $OMM, $OCM, rolling $PPE), then those streams, then the notices
+// size-prefixed, so a half-written cache can never pair a window with other notices and an empty lane keeps its place
 const lane = (bytes) => bytes ?? new Uint8Array(0);
-function blob({ omm, ocm, notices }) {
-  const head = new Uint8Array(8);
-  new DataView(head.buffer).setUint32(0, lane(omm).length, true);
-  new DataView(head.buffer).setUint32(4, lane(ocm).length, true);
-  return concat([head, lane(omm), lane(ocm), sizePrefix(notices)]);
+function blob({ omm, ocm, ppe, notices }) {
+  const head = new Uint8Array(12);
+  const view = new DataView(head.buffer);
+  view.setUint32(0, lane(omm).length, true);
+  view.setUint32(4, lane(ocm).length, true);
+  view.setUint32(8, lane(ppe).length, true);
+  return concat([head, lane(omm), lane(ocm), lane(ppe), sizePrefix(notices)]);
 }
 function unpack(bytes) {
-  if (bytes.length < 8) throw new Error("the cache blob is shorter than its header");
+  if (bytes.length < 12) throw new Error("the cache blob is shorter than its header");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const ommLength = view.getUint32(0, true), ocmLength = view.getUint32(4, true);
-  if (8 + ommLength + ocmLength > bytes.length) throw new Error("the cache blob is truncated");
+  const ommLength = view.getUint32(0, true), ocmLength = view.getUint32(4, true), ppeLength = view.getUint32(8, true);
+  const tail = 12 + ommLength + ocmLength + ppeLength;
+  if (tail > bytes.length) throw new Error("the cache blob is truncated");
   const part = (at, n) => (n ? new Uint8Array(bytes.subarray(at, at + n)) : null);
-  return { omm: part(8, ommLength), ocm: part(8 + ommLength, ocmLength), notices: [...sizePrefixed(bytes.subarray(8 + ommLength + ocmLength))].map((f) => new Uint8Array(f)) };
+  return {
+    omm: part(12, ommLength),
+    ocm: part(12 + ommLength, ocmLength),
+    ppe: part(12 + ommLength + ocmLength, ppeLength),
+    notices: [...sizePrefixed(bytes.subarray(tail))].map((f) => new Uint8Array(f)),
+  };
 }
 
 export function indexedDbCache({ name = "sdn-ap-cache", indexedDB = globalThis.indexedDB } = {}) {

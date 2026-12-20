@@ -13,7 +13,7 @@ import { ed25519 } from "@noble/curves/ed25519.js";
 import { sha256Hex } from "./modules.mjs";
 import { DAY_MS } from "./frames.mjs";
 
-const filePattern = /^sdn-ap:(OMM|OCM)\.fbs:((\d{13})-sha256-([a-f0-9]{64}))(?::part-\d{6})?$/;
+const filePattern = /^sdn-ap:(OMM|OCM|PPE)\.fbs:((\d{13})-sha256-([a-f0-9]{64}))(?::part-\d{6})?$/;
 const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
 
 function identity(entry) {
@@ -21,6 +21,16 @@ function identity(entry) {
   if (!match) return null;
   const [, standard, batch, timestamp, digest] = match;
   return { peerId: entry.PUBLISHER_PEER_ID(), standard, batch, issued: Number(timestamp), digest };
+}
+
+export function noticeStandard(bytes) {
+  try {
+    const pnv = PNV.getRootAsPNV(new ByteBuffer(bytes));
+    if (pnv.entriesLength() < 1) return null;
+    return identity(pnv.ENTRIES(0))?.standard ?? null;
+  } catch {
+    return null;
+  }
 }
 
 // The gateway reports its verdict. Verify the embedded size-prefixed PNM
@@ -98,13 +108,15 @@ export async function verifyPublication({ wire, notice, peerId, standard, dav, p
   if (!Number.isFinite(nowMs) || !Number.isFinite(cacheDays) || cacheDays <= 0 ||
       issue.issued > nowMs || issue.issued < nowMs - cacheDays * DAY_MS)
     throw new Error("catalog generation outside the signed issue window");
+  const isRolling = lane === "PPE";
   for (const bytes of cached) {
     const previous = PNV.getRootAsPNV(new ByteBuffer(bytes));
     for (let j = 0; j < previous.entriesLength(); j++) {
       const prior = identity(previous.ENTRIES(j));
       if (!prior) continue;
       if (prior.peerId !== issue.peerId) throw new Error("catalog publisher changed");
-      if (prior.issued > issue.issued) throw new Error("older catalog generation refused");
+      const sameClock = isRolling ? prior.standard === "PPE" : prior.standard !== "PPE";
+      if (sameClock && prior.issued > issue.issued) throw new Error("older catalog generation refused");
       if (prior.standard === lane && prior.issued === issue.issued && prior.digest !== issue.digest)
         throw new Error("catalog generation conflicts with the cached publication");
     }

@@ -25,6 +25,8 @@ import { gatewayTransport } from "./gateway.mjs";
 import { check, received, sameBytes, sendPort } from "./invoke.mjs";
 import { CALLS, MODULES } from "./modules.mjs";
 import { POOL_THREADS, createPositions } from "./positions.mjs";
+import { noticeStandard } from "./publication.mjs";
+import { composePpeIntoOcm } from "./rows.mjs";
 
 const MAX_NOTICES = 16;
 const LANES = Object.freeze(["OMM", "OCM"]);
@@ -105,29 +107,49 @@ function joinSummaries(list) {
   });
 }
 
-/// One transport for both lanes: `omm` and `ocm` are transports ({ pull() -> { omm | ocm, notice, peerId } | null }), each read
-/// for its own lane. A failed request invalidates a grouped replacement. A
-/// publisher advertising only one lane is reported explicitly as partial.
-export function catalogLanes({ omm, ocm }) {
+/// One transport for the catalog lanes (`omm`, `ocm`) and the optional rolling polynomial-row lane (`ppe`).
+/// `omm` and `ocm` share one daily catalog generation; a failure on either invalidates the pull. `ppe` rolls on each
+/// 48-minute window turn and accelerates hot start: when absent or unavailable, catalog sync still succeeds and falls back
+/// cleanly to local prepare().
+export function catalogLanes({ omm, ocm, ppe } = {}) {
   return {
     kind: "lanes",
     async pull(context) {
-      const lanes = [["omm", omm], ["ocm", ocm]].filter(([, t]) => t);
-      const results = await Promise.allSettled(lanes.map(([, t]) => t.pull(context)));
-      const failure = results.find(r => r.status === "rejected");
+      const coreLanes = [["omm", omm], ["ocm", ocm]].filter(([, t]) => t);
+      const [coreResults, ppeResult] = await Promise.all([
+        Promise.allSettled(coreLanes.map(([, t]) => t.pull(context))),
+        ppe ? ppe.pull(context).then((value) => ({ status: "fulfilled", value }), (reason) => ({ status: "rejected", reason })) : Promise.resolve({ status: "fulfilled", value: null }),
+      ]);
+      const failure = coreResults.find((r) => r.status === "rejected");
       if (failure) throw failure.reason;
-      const got = Object.fromEntries(lanes.map(([lane], i) => [lane, results[i].value]));
+      const got = Object.fromEntries(coreLanes.map(([lane], i) => [lane, coreResults[i].value]));
+      const ppeGot = ppeResult.status === "fulfilled" ? ppeResult.value : null;
+      const ppeError = ppeResult.status === "rejected" ? String(ppeResult.reason?.message ?? ppeResult.reason) : null;
       if (!got.omm && !got.ocm) return null;
-      if (lanes.some(([lane]) => got[lane] && !got[lane].notice)) throw new Error("missing catalog lane notice");
+      if (coreLanes.some(([lane]) => got[lane] && !got[lane].notice)) throw new Error("missing catalog lane notice");
       if (got.omm && got.ocm && (got.omm.peerId !== got.ocm.peerId || got.omm.issued !== got.ocm.issued))
         throw new Error("inconsistent catalog publisher or generation");
-      const unavailable = lanes.filter(([lane]) => !got[lane]).map(([lane]) => lane);
+      const peerId = got.omm?.peerId ?? got.ocm?.peerId ?? null;
+      let validPpe = null;
+      if (ppeGot && ppeGot.notice && (!peerId || ppeGot.peerId === peerId)) validPpe = ppeGot;
+      const unavailable = coreLanes.filter(([lane]) => !got[lane]).map(([lane]) => lane);
       const notices = [];
       for (const n of [got.omm?.notice, got.ocm?.notice]) if (n && !notices.some((k) => sameBytes(k, n))) notices.push(n);
       // a gateway transport names its records `omm` whatever its standard; a lane transport may name them by lane
       const records = (lane) => got[lane]?.[lane] ?? got[lane]?.omm ?? null;
-      return { omm: records("omm"), ocm: records("ocm"), notices, peerId: got.omm?.peerId ?? got.ocm?.peerId ?? null,
-        issued: got.omm?.issued ?? got.ocm?.issued, unavailable, seed: got.omm?.seed };
+      return {
+        omm: records("omm"),
+        ocm: records("ocm"),
+        ppe: validPpe?.ppe ?? null,
+        notices,
+        ppeNotice: validPpe?.notice ?? null,
+        ppeIssued: validPpe?.issued ?? null,
+        ppeError: ppeError ?? (ppeGot && !validPpe ? "inconsistent polynomial-row publisher" : null),
+        peerId,
+        issued: got.omm?.issued ?? got.ocm?.issued,
+        unavailable,
+        seed: got.omm?.seed,
+      };
     },
   };
 }
@@ -144,8 +166,13 @@ export async function ingestOmm(host, omm) {
   return concat(parts);
 }
 
-/// The default transport of both entries: an SDN gateway read for each lane, `$OMM` and `$OCM` (GET /api/v1/peers/<peer>/<standard>/latest).
-export const laneTransport = (gateways, publisher) => catalogLanes({ omm: gatewayTransport({ gateways, publisher, standard: "omm" }), ocm: gatewayTransport({ gateways, publisher, standard: "ocm" }) });
+/// The default transport of both entries: an SDN gateway read for each catalog lane (`$OMM`, `$OCM`) plus the rolling
+/// polynomial-row lane (`$PPE`) when published (GET /api/v1/peers/<peer>/<standard>/latest).
+export const laneTransport = (gateways, publisher) => catalogLanes({
+  omm: gatewayTransport({ gateways, publisher, standard: "omm" }),
+  ocm: gatewayTransport({ gateways, publisher, standard: "ocm" }),
+  ppe: gatewayTransport({ gateways, publisher, standard: "ppe" }),
+});
 
 /// The $PCF of a propagate_epochs call: `configuration` with OUTPUT naming the times, START_TIME to STOP_TIME (UTC) at
 /// STEP_SECONDS in FRAME; its other tables as given.
@@ -208,7 +235,7 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
   if (!(cacheDays > 0)) throw new Error("EPOCH_STORE.CACHE_DAYS must be positive");
   // load_epochs sends no $PCF when the settings are the defaults
   const loadConfiguration = sameBytes(configuration, buildConfiguration()) ? null : configuration;
-  let held = { omm: null, ocm: null, notices: [] };
+  let held = { omm: null, ocm: null, ppe: null, notices: [] };
   // SDN-AP's own pool (sdnap_threads, at most POOL_THREADS): started once, while the module is idle, by the first prepare(). A
   // host that runs the module outside this process keeps its own threads. The pool cannot be stopped and every later call of
   // that instance uses it. A propagate() of a whole catalog holds up to 1.3 GiB of the module's memory on 16 threads (SDN-AP
@@ -228,6 +255,7 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
   const fast = createPositions(hosts.ap, MODULES.ap.canonical, { pool }); // null where the host runs the module outside this process
   let flight = null;   // the $OCM stream the epoch store holds: the $OMM lane ingested, then the $OCM lane
   let loadedFrom = null;
+  let lastRows = null;
   let seedBatch = null;
   let timer = null;
   let last = null;
@@ -237,28 +265,51 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
   // a stream reaches a port as frames of whole records (the port takes at most 4 MiB a frame)
   const frames = (call, port, bytes) => (bytes ? [...frameChunks(bytes)].map((payload) => sendPort(call, port, payload)) : []);
 
-  /// The window as SDN-AP flies it: the $OMM lane through ingest_omm (SPEC 14), then the $OCM lane as received.
+  /// The window as SDN-AP flies it: the $OMM lane through ingest_omm (SPEC 14), then the $OCM lane (composed with published
+  /// $PPE polynomial rows when available for instant hot start).
   async function ingest(window) {
-    const parts = [];
-    if (window.omm) parts.push(await ingestOmm(hosts.ap, window.omm));
-    if (window.ocm) parts.push(window.ocm);
-    const ocm = concat(parts);
-    return ocm.length ? ocm : null;
+    const sgp4Ocm = window.omm ? await ingestOmm(hosts.ap, window.omm) : null;
+    let apOcm = window.ocm ?? null;
+    let rows = { offered: 0, accepted: 0, rejected: 0, matched: 0, composed: 0, composeMs: 0, loadMs: 0 };
+    if (apOcm && window.ppe && fast) {
+      const composed = composePpeIntoOcm({ ocm: apOcm, ppe: window.ppe, host: hosts.ap });
+      apOcm = composed.ocm;
+      rows = { ...rows, ...composed };
+      delete rows.ocm;
+    }
+    const flightParts = [];
+    if (sgp4Ocm) flightParts.push(sgp4Ocm);
+    if (window.ocm) flightParts.push(window.ocm);
+    const loadParts = [];
+    if (sgp4Ocm) loadParts.push(sgp4Ocm);
+    if (apOcm) loadParts.push(apOcm);
+    const plain = concat(flightParts);
+    const loadOcm = concat(loadParts);
+    return { plain: plain.length ? plain : null, loadOcm: loadOcm.length ? loadOcm : null, rows };
   }
 
   /// Replaces the SDN-AP epoch store with the window under the $PCF (SPEC 14 load_epochs).
   async function loadEpochs(window = held) {
-    const key = concat([window.omm ?? new Uint8Array(0), new Uint8Array([0]), window.ocm ?? new Uint8Array(0)]);
+    const key = concat([
+      window.omm ?? new Uint8Array(0),
+      new Uint8Array([0]),
+      window.ocm ?? new Uint8Array(0),
+      new Uint8Array([0]),
+      window.ppe ?? new Uint8Array(0),
+    ]);
     if (loadedFrom && sameBytes(loadedFrom, key)) return;
-    const ocm = await ingest(window);
-    if (ocm) {
+    const { plain, loadOcm, rows } = await ingest(window);
+    if (loadOcm) {
       const call = CALLS.ap.loadEpochs;
       fast?.bind(loadConfiguration);
-      check(await hosts.ap.invoke({ methodId: call.methodId, inputs: [...(loadConfiguration ? [sendPort(call, "configuration", loadConfiguration)] : []), ...frames(call, "ocm", ocm)] }), "SDN-AP load_epochs");
+      const loadStart = performance.now();
+      check(await hosts.ap.invoke({ methodId: call.methodId, inputs: [...(loadConfiguration ? [sendPort(call, "configuration", loadConfiguration)] : []), ...frames(call, "ocm", loadOcm)] }), "SDN-AP load_epochs");
+      rows.loadMs = performance.now() - loadStart;
       fast?.release();
     }
-    flight = ocm;
+    flight = plain;
     loadedFrom = key;
+    lastRows = rows;
   }
 
   /// One element-sync call: the window, the lanes' ports and the notices in; each lane's stream, its summary and expire
@@ -311,13 +362,22 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
     }
     const nowMs = now();
     const ports = { cached: cached.omm, cached_ocm: cached.ocm, pulled: pulled?.omm, pulled_ocm: pulled?.ocm };
-    const { omm, ocm, summaries, expires, accepted } = await merge(windowRequest({ nowMs, cacheDays, limit }), ports, pulled?.notices ?? []);
-    const notices = [...cached.notices];
-    for (const n of accepted) if (!notices.some((k) => sameBytes(k, n))) notices.push(n);
-    const next = { omm: omm.length ? omm : null, ocm: ocm.length ? ocm : null, notices: notices.slice(-MAX_NOTICES) };
+    const catalogNotices = (pulled?.notices ?? []).filter((n) => noticeStandard(n) !== "PPE");
+    const { omm, ocm, summaries, expires, accepted } = await merge(windowRequest({ nowMs, cacheDays, limit }), ports, catalogNotices);
+    const catalogCachedNotices = cached.notices.filter((n) => noticeStandard(n) !== "PPE");
+    const priorPpeNotices = cached.notices.filter((n) => noticeStandard(n) === "PPE");
+    const nextCatalogNotices = [...catalogCachedNotices];
+    for (const n of accepted) if (!nextCatalogNotices.some((k) => sameBytes(k, n))) nextCatalogNotices.push(n);
+    const nextPpe = pulled?.ppe ?? cached.ppe ?? null;
+    const nextPpeNotice = pulled?.ppe ? (pulled.ppeNotice ?? null) : (priorPpeNotices.at(-1) ?? null);
+    const notices = [
+      ...nextCatalogNotices.slice(-(nextPpeNotice ? MAX_NOTICES - 1 : MAX_NOTICES)),
+      ...(nextPpeNotice ? [nextPpeNotice] : []),
+    ];
+    const next = { omm: omm.length ? omm : null, ocm: ocm.length ? ocm : null, ppe: nextPpe?.length ? nextPpe : null, notices };
     const same = (a, b) => (a && b ? sameBytes(a, b) : a === b);
-    const changed = !same(cached.omm, next.omm) || !same(cached.ocm, next.ocm) || next.notices.length !== cached.notices.length ||
-      next.notices.some((notice, i) => !sameBytes(notice, cached.notices[i]));
+    const changed = !same(cached.omm, next.omm) || !same(cached.ocm, next.ocm) || !same(cached.ppe ?? null, next.ppe) ||
+      next.notices.length !== cached.notices.length || next.notices.some((notice, i) => !sameBytes(notice, cached.notices[i]));
     // Never replace a verified cache with a batch the evaluator cannot load.
     await loadEpochs(next);
     if (changed) await cache.write(next);
@@ -333,7 +393,17 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
       peer: pulled?.peerId ?? null,
       kept: summaries.reduce((n, q) => n + q.RECORD_COUNT, 0), added: summaries.reduce((n, q) => n + Number(q.STORED), 0), refused,
       partial: Boolean(offline || partial || pulled?.unavailable?.length), issued: pulled?.issued ?? null,
-      offline: offline ? String(offline.message ?? offline) : null, at: nowMs, lanes: { omm: lane(0), ocm: lane(1) },
+      offline: offline ? String(offline.message ?? offline) : null, at: nowMs,
+      lanes: { omm: lane(0), ocm: lane(1) },
+      rows: {
+        offered: lastRows?.offered ?? 0,
+        accepted: lastRows?.accepted ?? 0,
+        rejected: lastRows?.rejected ?? 0,
+        matched: lastRows?.matched ?? 0,
+        composed: lastRows?.composed ?? 0,
+        issued: pulled?.ppeIssued ?? null,
+        error: pulled?.ppeError ?? null,
+      },
     };
     return last;
   }
@@ -361,10 +431,20 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
     /// Starts the automatic sync: one now, then every intervalMs. Resolves with the first result.
     async start() { const first = await sync(); timer = setInterval(() => sync().catch(() => {}), intervalMs); timer.unref?.(); return first; },
     stop() { if (timer) clearInterval(timer); timer = null; },
-    status() { return { ...last, cache: cache.kind, cacheDays, settings, sets: count(held.omm) + count(held.ocm), epochStoreLoaded: Boolean(flight) }; },
-    /// The window as the element-sync module left it: the $OMM lane and the $OCM lane (size-prefixed streams, as received), and the
-    /// signed notices that came with them.
-    seed() { return { omm: held.omm, ocm: held.ocm, notices: held.notices }; },
+    status() {
+      return {
+        ...last,
+        cache: cache.kind,
+        cacheDays,
+        settings,
+        sets: count(held.omm) + count(held.ocm),
+        epochStoreLoaded: Boolean(flight),
+        rows: lastRows ? { ...lastRows, issued: last?.rows?.issued ?? null, error: last?.rows?.error ?? null } : null,
+      };
+    },
+    /// The window as the element-sync module left it: the $OMM lane, the $OCM lane, any cached rolling $PPE lane (size-prefixed
+    /// streams, as received), and the signed notices that came with them.
+    seed() { return { omm: held.omm, ocm: held.ocm, ppe: held.ppe ?? null, notices: held.notices }; },
     // Re-advertise only the publisher's exact, unexpired signed stream.
     seedPublication() { return seedBatch && seedBatch.issued >= now() - cacheDays * DAY_MS ? seedBatch : null; },
     /// The cached window, loaded without the network (what an offline start serves).

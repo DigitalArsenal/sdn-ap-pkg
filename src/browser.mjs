@@ -63,4 +63,5 @@ export async function createSdnAp(options = {}) {
 export { catalogLanes, gatewayTransport, laneTransport, indexedDbCache, memoryCache, opfsCache };
 export { buildConfiguration, readConfiguration } from "./config.mjs";
 export { POOL_THREADS, POSITION_STATUS } from "./positions.mjs";
+export { WINDOW_MS, composePpeIntoOcm, exportPolynomialRows, indexPpeRows, nextSynchronizedTurn } from "./rows.mjs";
 export { getDocumentation } from "./documentation.mjs";
