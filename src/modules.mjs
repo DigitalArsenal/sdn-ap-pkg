@@ -20,6 +20,10 @@ export const CALLS = Object.freeze({
     // the SGP4 lane ($OMM as received) enters flight as $OCM; every flight call takes $OCM frames and at most one $PCF
     ingestOmm: call("ingest_omm", { omm: "OMM" }, { ocm: "OCM" }),
     loadEpochs: call("load_epochs", { configuration: "PCF", ocm: "OCM" }),
+    // the same load in parts, for a window larger than one call carries (SPEC 14.1.1)
+    loadEpochsOpen: call("load_epochs_open", { configuration: "PCF" }),
+    loadEpochsPart: call("load_epochs_part", { ocm: "OCM" }),
+    loadEpochsClose: call("load_epochs_close", {}),
     propagateEpochs: call("propagate_epochs", { configuration: "PCF", ocm: "OCM" }, { ephemeris: "OEM" }),
   }),
   sync: Object.freeze({

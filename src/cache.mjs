@@ -87,7 +87,20 @@ export function fileCache({ directory, fs, path }) {
   const target = () => path.join(directory, "lanes.sdnap");
   return {
     kind: "files",
-    async read() { try { return unpack(new Uint8Array(await fs.readFile(target()))); } catch (e) { if (e?.code === "ENOENT") return EMPTY; throw e; } },
+    async read() {
+      let file;
+      try { file = await fs.open(target()); } catch (e) { if (e?.code === "ENOENT") return EMPTY; throw e; }
+      try {
+        // in pieces: readFile refuses 2 GiB, less than seven days of the full catalog
+        const bytes = new Uint8Array((await file.stat()).size);
+        for (let at = 0; at < bytes.length;) {
+          const { bytesRead } = await file.read(bytes, at, Math.min(2 ** 30, bytes.length - at), at);
+          if (!bytesRead) throw new Error("the cache file ended early");
+          at += bytesRead;
+        }
+        return unpack(bytes);
+      } finally { await file.close(); }
+    },
     async write(next) {
       await fs.mkdir(directory, { recursive: true });
       const tmp = `${target()}.${process.pid}.tmp`;

@@ -41,6 +41,11 @@ const stream = (payloads, id) => concat(payloads.map((p) => (identifierAt(p, 4) 
 /// ranges of at most MERGE_BYTES of input, and the outputs joined in range order are those of one call. A capped window
 /// (limit > 0) ranks sets across objects and merges in one call.
 export const MERGE_BYTES = 32 * 1024 * 1024;
+/// The host packs a module call into a buffer that cannot pass 1 GiB, and SDN-AP has at most 2 GiB of memory for a call's bytes and
+/// its store. Several days of the full catalog are more than that, so the window enters in calls of at most LOAD_BYTES (the
+/// module's load in parts: the same store, SPEC 14.1.1) and flies in calls of at most FLIGHT_BYTES.
+export const LOAD_BYTES = 16 * 1024 * 1024;
+export const FLIGHT_BYTES = 512 * 1024 * 1024;
 const MERGE_PORTS = Object.freeze([["cached", "OMM"], ["cached_ocm", "OCM"], ["pulled", "OMM"], ["pulled_ocm", "OCM"]]);
 // The catalog number the merge sorts by first (an $OCM's METADATA; 0 without one, as the module reads it). It only schedules
 // the calls: a record the module finds malformed is dropped by the module in whichever range it lands.
@@ -90,6 +95,14 @@ export function mergeRanges(ports, budget = MERGE_BYTES) {
     parts.forEach((part, i) => { if (part.length) ranges[i][port] = sizePrefix(part); });
   }
   return ranges;
+}
+
+/// The $OCM stream of each propagate_epochs call: the whole window, or consecutive NORAD_CAT_ID ranges of about equal size. The
+/// module answers in NORAD_CAT_ID order and flies each object from its own sets, so the answers joined in range order are those
+/// of one call. CACHE_DAYS counts back from the newest set of a call, here of the range.
+function flightRanges(ocm, budget) {
+  const calls = Math.ceil(ocm.length / budget);
+  return (calls > 1 && mergeRanges({ cached_ocm: ocm }, Math.ceil(1.02 * ocm.length / calls))?.map((r) => r.cached_ocm)) || [ocm];
 }
 
 /// One lane's summary over the range calls: the counts summed, the flags joined, and the counts in its message summed in the
@@ -155,13 +168,16 @@ export function catalogLanes({ omm, ocm, ppe } = {}) {
 }
 
 /// ingest_omm on `host` (an SDN-AP harness): a size-prefixed $OMM stream in, the size-prefixed $OCM stream of the same sets out.
-/// The module reads one record a frame, so each record goes as its own frame, at most the port's 65535 frames a call.
+/// The module reads one record a frame, so each record goes as its own frame, at most the port's 65535 frames and `loadBytes` a call.
 export const INGEST_FRAMES = 65535;
-export async function ingestOmm(host, omm) {
-  const call = CALLS.ap.ingestOmm, records = [...sizePrefixed(omm)], parts = [];
-  for (let at = 0; at < records.length; at += INGEST_FRAMES) {
-    const inputs = records.slice(at, at + INGEST_FRAMES).map((r) => sendPort(call, "omm", r));
-    parts.push(stream(received(check(await host.invoke({ methodId: call.methodId, inputs }), "SDN-AP ingest_omm"), call, "ocm"), "$OCM"));
+export async function ingestOmm(host, omm, loadBytes = LOAD_BYTES) {
+  const call = CALLS.ap.ingestOmm, parts = [];
+  for (const bytes of frameChunks(omm, loadBytes)) {
+    const records = [...sizePrefixed(bytes)];
+    for (let at = 0; at < records.length; at += INGEST_FRAMES) {
+      const inputs = records.slice(at, at + INGEST_FRAMES).map((r) => sendPort(call, "omm", r));
+      parts.push(stream(received(check(await host.invoke({ methodId: call.methodId, inputs }), "SDN-AP ingest_omm"), call, "ocm"), "$OCM"));
+    }
   }
   return concat(parts);
 }
@@ -222,14 +238,28 @@ function catalogResult(result) {
   return { ephemerides, refusals, firstError: { statusCode, errorCode, errorMessage } };
 }
 
+/// The range calls' catalog results as one, in range order.
+function joinCatalogResults(results) {
+  const joined = { ephemerides: [], refusals: [], firstError: null };
+  for (const { ephemerides, refusals, firstError } of results.map(catalogResult)) {
+    const before = joined.ephemerides.length + joined.refusals.length;
+    for (const bytes of ephemerides) joined.ephemerides.push(bytes);
+    for (const refusal of refusals) joined.refusals.push({ ...refusal, seriesIndex: before + refusal.seriesIndex });
+    joined.firstError ??= firstError;
+  }
+  return joined;
+}
+
 /// options: hosts { sync, ap } (module harnesses), cache, transport (or null: cache only), configuration (a $PCF; its
 /// EPOCH_STORE table sets the cache days, the selection and the blend, its THEORY and OUTPUT the propagation; default:
-/// buildConfiguration()), limit (cap on kept sets, 0 = none), mergeBytes (input bytes per element-sync call; MERGE_BYTES), intervalMs (30 min), horizonHours (24: how far past the
+/// buildConfiguration()), limit (cap on kept sets, 0 = none), mergeBytes (input bytes per element-sync call; MERGE_BYTES), loadBytes and
+/// flightBytes (bytes of sets per SDN-AP call: LOAD_BYTES, FLIGHT_BYTES), intervalMs (30 min), horizonHours (24: how far past the
 /// start propagate() samples), now, environment (FFM's kernel, earthOrientation and spaceWeather; see ffm.mjs). hosts.ffm is a
 /// function that opens FFM's module host when propagateFfm first needs it. threads (0): SDN-AP's own thread pool for prepare(),
 /// started at its first call; the results are the same bytes at any count. hosts.flight opens another SDN-AP host, with a
-/// pool of the same size, for propagate() once the pool runs (without it, propagate() runs on hosts.ap).
-export function createSdnApCore({ hosts, cache, transport, configuration = buildConfiguration(), limit = 0, mergeBytes = MERGE_BYTES, intervalMs = 30 * 60_000, horizonHours = 24, now = Date.now, environment = {}, threads = 0 }) {
+/// pool of the same size, for propagate() once the pool runs or the window takes more than one call (without it, propagate()
+/// runs on hosts.ap).
+export function createSdnApCore({ hosts, cache, transport, configuration = buildConfiguration(), limit = 0, mergeBytes = MERGE_BYTES, loadBytes = LOAD_BYTES, flightBytes = FLIGHT_BYTES, intervalMs = 30 * 60_000, horizonHours = 24, now = Date.now, environment = {}, threads = 0 }) {
   const settings = readConfiguration(configuration);
   const cacheDays = settings.cacheDays;
   if (!(cacheDays > 0)) throw new Error("EPOCH_STORE.CACHE_DAYS must be positive");
@@ -253,6 +283,8 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
   };
   const openFlight = async () => { const host = await hosts.flight(); startPool(host); return host; };
   const fast = createPositions(hosts.ap, MODULES.ap.canonical, { pool }); // null where the host runs the module outside this process
+  // a host that runs the module outside this process starts it anew for every call: it takes few, large ones
+  const partBytes = fast ? loadBytes : flightBytes;
   let flight = null;   // the $OCM stream the epoch store holds: the $OMM lane ingested, then the $OCM lane
   let loadedFrom = null;
   let lastRows = null;
@@ -268,7 +300,7 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
   /// The window as SDN-AP flies it: the $OMM lane through ingest_omm (SPEC 14), then the $OCM lane (composed with published
   /// $PPE polynomial rows when available for instant hot start).
   async function ingest(window) {
-    const sgp4Ocm = window.omm ? await ingestOmm(hosts.ap, window.omm) : null;
+    const sgp4Ocm = window.omm ? await ingestOmm(hosts.ap, window.omm, partBytes) : null;
     let apOcm = window.ocm ?? null;
     let rows = { offered: 0, accepted: 0, rejected: 0, matched: 0, composed: 0, composeMs: 0, loadMs: 0 };
     if (apOcm && window.ppe && fast) {
@@ -300,10 +332,20 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
     if (loadedFrom && sameBytes(loadedFrom, key)) return;
     const { plain, loadOcm, rows } = await ingest(window);
     if (loadOcm) {
-      const call = CALLS.ap.loadEpochs;
+      const { loadEpochs: whole, loadEpochsOpen: open, loadEpochsPart: part, loadEpochsClose: close } = CALLS.ap;
+      const run = async (call, inputs) => check(await hosts.ap.invoke({ methodId: call.methodId, inputs }), `SDN-AP ${call.methodId}`);
+      const settingsOf = (call) => (loadConfiguration ? [sendPort(call, "configuration", loadConfiguration)] : []);
       fast?.bind(loadConfiguration);
       const loadStart = performance.now();
-      check(await hosts.ap.invoke({ methodId: call.methodId, inputs: [...(loadConfiguration ? [sendPort(call, "configuration", loadConfiguration)] : []), ...frames(call, "ocm", loadOcm)] }), "SDN-AP load_epochs");
+      const parts = [...frameChunks(loadOcm, partBytes)];
+      if (parts.length === 1 || !fast) {
+        // without a store kept between calls, a load of its own checks each part
+        for (const bytes of parts) await run(whole, [...settingsOf(whole), ...frames(whole, "ocm", bytes)]);
+      } else {
+        await run(open, settingsOf(open));
+        for (const bytes of parts) await run(part, frames(part, "ocm", bytes));
+        await run(close, []);
+      }
       rows.loadMs = performance.now() - loadStart;
       fast?.release();
     }
@@ -416,8 +458,10 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
     const output = readConfiguration(use);
     const timed = withOutputTimes(use, { startMs, stopMs: startMs + hours * 3_600_000, stepSeconds: stepSeconds ?? (output.stepSeconds || 600), frame: frame ?? (output.frame === "UNSPECIFIED" ? "TEME" : output.frame) });
     const call = CALLS.ap.propagateEpochs;
-    const host = pooled > 0 && hosts.flight ? await (flightHost ??= openFlight()) : hosts.ap;
-    return host.invoke({ methodId: call.methodId, inputs: [sendPort(call, "configuration", timed), ...frames(call, "ocm", flight)] });
+    const ranges = flightRanges(flight, flightBytes), results = [];
+    const host = (pooled > 0 || ranges.length > 1) && hosts.flight ? await (flightHost ??= openFlight()) : hosts.ap;
+    for (const ocm of ranges) results.push(await host.invoke({ methodId: call.methodId, inputs: [sendPort(call, "configuration", timed), ...frames(call, "ocm", ocm)] }));
+    return results;
   }
 
   function positionsReader() {
@@ -454,10 +498,10 @@ export function createSdnApCore({ hosts, cache, transport, configuration = build
     /// OUTPUT: START_TIME now to STOP_TIME now + horizonHours at OUTPUT.STEP_SECONDS (600 s when unset) in OUTPUT.FRAME (TEME
     /// when unset); pass startMs, horizonHours, stepSeconds or frame to change them, or another $PCF to run the same window under it.
     async propagate(options) {
-      return received(check(await request(options), "SDN-AP propagate_epochs"), CALLS.ap.propagateEpochs, "ephemeris");
+      return (await request(options)).flatMap((result) => received(check(result, "SDN-AP propagate_epochs"), CALLS.ap.propagateEpochs, "ephemeris"));
     },
     /// Same call, with the native per-series refusals returned alongside successful ephemerides.
-    async propagateCatalog(options) { return catalogResult(await request(options)); },
+    async propagateCatalog(options) { return joinCatalogResults(await request(options)); },
     /// Builds the polynomials positions() reads at `time` (now) and `aheadSeconds` later (0; at most 2880), yielding every few
     /// milliseconds. Polynomials that came inside the records are used as they are, so a catalog that carries them is ready
     /// at once. Resolves with { done, pending, built, threads }. Pass a signal to stop early.

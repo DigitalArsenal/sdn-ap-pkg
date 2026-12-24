@@ -43,9 +43,19 @@ export function createPositions(host, moduleHash, { pool = () => 0 } = {}) {
   let open = null, bound = false;
   const code = (rc, what) => { if (rc !== 0) throw new Error(`SDN-AP ${what}: code ${rc}`); };
 
+  // The module keeps what it makes of each set it flies directly, up to 1.5 GiB of the 2 GiB it has. A window with several sets
+  // an object fills that: objects are refused for want of memory, and so is the next window, whose load holds its sets twice
+  // beside this store. The store's own bytes and count say how much to leave free.
+  function limitFlown() {
+    if (typeof x.sdnap_epochs_slot_budget !== "function") return;
+    x.sdnap_epochs_stats(scratch, 8);
+    const store = new Float64Array(host.memory.buffer, scratch, 8)[7];
+    x.sdnap_epochs_slot_budget(Math.max(1, 1536 * 1024 * 1024 - 4 * store - 3072 * x.sdnap_epochs_count()), 0);
+  }
   function release() {
     if (open?.planes) { x.sdnap_free(open.planes); x.sdnap_free(open.status); }
     open = null;
+    limitFlown();
   }
   /// Call before the first catalog load, with the $PCF bytes every load sends (or null). Later loads keep it. Polynomials of
   /// the catalog in place stay until a load succeeds; call release() then.
