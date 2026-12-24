@@ -354,7 +354,7 @@ const sdnAp = await createSdnAp({ configuration: buildConfiguration({ cacheDays:
 
 | `$PCF` field | `buildConfiguration` | Default | Meaning |
 | --- | --- | --- | --- |
-| `EPOCH_STORE.CACHE_DAYS` | `cacheDays` | `7` | The rolling window. Sets with an epoch before now minus this are dropped. |
+| `EPOCH_STORE.CACHE_DAYS` | `cacheDays` | `7` | The rolling window. Sets with an epoch before now minus this are dropped. A day of the full catalog is about 0.4 GB, and loading a window takes about five times its size in memory. |
 | `EPOCH_STORE.MAX_SETS_PER_OBJECT` | `maxSetsPerObject` | `0` | Cap per object and theory (0: none beyond the window). |
 | `EPOCH_STORE.SELECTION` | `selection` | `NEAREST` | `NEAREST` or `LATEST_BEFORE`: which set answers a request time. |
 | `EPOCH_STORE.BLEND_WINDOW_SECONDS` | `blendWindowSeconds` | `3600` | Blend window between consecutive sets (0: switch without a blend). |
@@ -432,6 +432,10 @@ It reads short polynomials of SDN-AP's own states. They are built from the full 
 - **A polynomial covers a short time.** Call `prepare()` again as the clock moves on. `aheadSeconds` (at most 2,880) builds the
   next ones early. The store has room for two polynomials an object, so a look-ahead also works when every record was issued at
   the same time and all of them need their next polynomial at once (about 72 MB of SDN-AP's memory for the published catalog).
+- **Several days in the window.** An object with more than one set is flown directly at every call. For the full catalog that
+  takes about a minute a call. A program that shows the present passes `buildConfiguration({ maxSetsPerObject: 1 })` to
+  `createSdnAp()`: each object then answers from its newest set and its polynomials. The cache still keeps every day, and
+  `propagate({ configuration: buildConfiguration() })` still picks among all of them.
 - **`status`** has one value per object: `POSITION_STATUS.ready`, `pending` (call `prepare()`) or `refused`. States that are not
   ready are `NaN`.
 - **`objects()`** names the entries in the same order: `noradId`, `objectId`, `name`, `theory`, `originator`.
