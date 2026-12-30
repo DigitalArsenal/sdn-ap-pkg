@@ -141,7 +141,7 @@ export function createPositions(host, moduleHash, { pool = () => 0 } = {}) {
     },
     /// Every object at `time`: states is count doubles each of x, y, z, then vx, vy, vz (TEME: km and km/s; ECEF: m and m/s),
     /// NaN where status is not ready. SGP4 and SGP4-XP sets are propagated directly, and so is an SDN-AP object at a time no
-    /// polynomial serves (a highly eccentric orbit near perigee, say).
+    /// polynomial serves (a highly eccentric orbit near perigee or a switch between two sets, say).
     positions({ time = Date.now(), frame = "TEME" } = {}) {
       if (!(frame in FRAMES)) throw new Error(`unknown frame ${frame}; use TEME or ECEF`);
       const at = julian(time), { count, noradIds, planes, status } = opened();

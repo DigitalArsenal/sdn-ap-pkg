@@ -71,7 +71,7 @@ separately before relying on a live source.
 | FFM (Full Force Model, profile FFM-1) | \`wasm/ffm.wasm\` | one \`$OPM\` or \`$OEM\` state | \`propagateFfm()\` | one \`$OEM\` |
 
 A third WASM module, \`wasm/sdn-element-sync.wasm\`, decides which sets the cache and propagator hold. FFM is a
-module of its own (modules \`propagator/ffm\`, \`com.orbpro.ffm\` 2.5.0) and shares no code with the other two; it is opened on
+module of its own (modules \`propagator/ffm\`, \`com.orbpro.ffm\` 2.8.0) and shares no code with the other two; it is opened on
 the first \`propagateFfm()\` call.
 
 ## How the reader gets its element sets
@@ -438,15 +438,16 @@ It reads short polynomials of SDN-AP's own states. They are built from the full 
 - **A polynomial covers a short time.** Call \`prepare()\` again as the clock moves on. \`aheadSeconds\` (at most 2,880) builds the
   next ones early. The store has room for two polynomials an object, so a look-ahead also works when every record was issued at
   the same time and all of them need their next polynomial at once (about 72 MB of SDN-AP's memory for the published catalog).
-- **Several days in the window.** An object with more than one set is flown directly at every call. For the full catalog that
-  takes about a minute a call. A program that shows the present passes \`buildConfiguration({ maxSetsPerObject: 1 })\` to
-  \`createSdnAp()\`: each object then answers from its newest set and its polynomials. The cache still keeps every day, and
-  \`propagate({ configuration: buildConfiguration() })\` still picks among all of them.
+- **Several days in the window.** An object with more than one set answers from the polynomials of its sets, so it needs
+  \`prepare()\` like any other. Around a switch between two of its sets (the hour of their blend and at most 3 minutes on each
+  side) it is flown directly, which is slow when many objects switch at once. A program that shows the present passes
+  \`buildConfiguration({ maxSetsPerObject: 1 })\` to \`createSdnAp()\`: each object then answers from its newest set alone. The
+  cache still keeps every day, and \`propagate({ configuration: buildConfiguration() })\` still picks among all of them.
 - **\`status\`** has one value per object: \`POSITION_STATUS.ready\`, \`pending\` (call \`prepare()\`) or \`refused\`. States that are not
   ready are \`NaN\`.
 - **\`objects()\`** names the entries in the same order: \`noradId\`, \`objectId\`, \`name\`, \`theory\`, \`originator\`.
 - SGP4 and SGP4-XP sets answer in the same call. They are propagated directly, and so is an SDN-AP object at a time no
-  polynomial serves (a highly eccentric orbit near perigee, say).
+  polynomial serves (a highly eccentric orbit near perigee or a switch between two sets, say).
 
 \`TEME\` states are in km and km/s, \`ECEF\` states in m and m/s. Covariance is not included. Both calls need the module in this
 process, so the WasmEdge lane does not offer them.
