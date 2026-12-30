@@ -6,9 +6,9 @@
 // own. Each is checked on load against sha256, the whole file its dist is (for a signed dist the bundle: the module section, then the
 // signature trailer); canonical is the module's identity, the SHA-256 of the module with its sds.* sections stripped, which is what a signature covers; the SDK host loads the module section; tools/rebundle-modules.mjs rewrites these entries.
 export const MODULES = Object.freeze({
-  ap: { file: "sdn-ap.wasm", sha256: "86d672f44fc59ba4390896c8fca6ef5d003799974af492a984b11e982e7ae4c8", canonical: "6fce59106facf4456ff62386184170526cac3ec0523765a69e2cd2db9777f321", id: "com.spacedatanetwork.sdn-ap-propagator", version: "0.7.27" },
-  sync: { file: "sdn-element-sync.wasm", sha256: "63c8a890499c821d044bbfa72299f3b8220c55a0424d9be00ca02b569bbc37d9", canonical: "516498ce8e6ba0745bc37d872062936d54ec3cc66681ac535fda7e282e04b8f6", id: "com.digitalarsenal.data-source.sdn-element-sync", version: "0.2.2" },
-  ffm: { file: "ffm.wasm", sha256: "8d48501cf12c06de0e0d13668fd4339a0c65925b2dd2ddd45e538f850d135274", canonical: "04d9b30ad176fc966bf84ee5edeb9fc77e24d7966deaaf545a7b44241fe08cfb", id: "com.orbpro.ffm", version: "2.5.0" },
+  ap: { file: "sdn-ap.wasm", sha256: "9bcb3c6041e64d38a96de03bea74f438b31f681e258160846f5b3b284c1f2b0b", canonical: "9bc27a6841957ed3892adf79f7fbed8c17230822a04265d4a2a4cd18ea509c10", id: "com.spacedatanetwork.sdn-ap-propagator", version: "0.7.34" },
+  sync: { file: "sdn-element-sync.wasm", sha256: "f610a8535a860e8ac488995a05035fcd0f29e5dce787ed7896c85081dfb5f630", canonical: "c4abfb35bd6a8010427cbb854c4800811080f4ce4e791464b751097f28638ea4", id: "com.digitalarsenal.data-source.sdn-element-sync", version: "0.2.2" },
+  ffm: { file: "ffm.wasm", sha256: "142a8d8611d0ec62625787f1a25360850bef55f5617db60b5a2b74b347b723b8", canonical: "60d5a09e5ee09acc3e19d505dbc4c54a394d0f23f8ff6b213763ddfa58be2b52", id: "com.orbpro.ffm", version: "2.8.0" },
 });
 
 const call = (methodId, inputs, outputs = {}) => Object.freeze({ methodId, inputs: Object.freeze(inputs), outputs: Object.freeze(outputs) });

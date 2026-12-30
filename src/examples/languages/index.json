@@ -3,12 +3,12 @@
   "summary": "Each example builds three $OCM element sets and a $PCF configuration with its language's SDS binding (one $OCM per element set is the whole input; the $PCF carries no forces), runs the pinned SDN-AP WebAssembly module's propagate method through the module ABI, and decodes the $OEM ephemerides it returns. Every example's output is byte-identical to the JavaScript reference.",
   "module": {
     "path": "module/sdn-ap.wasm",
-    "sha256": "6fce59106facf4456ff62386184170526cac3ec0523765a69e2cd2db9777f321",
-    "bundleSha256": "86d672f44fc59ba4390896c8fca6ef5d003799974af492a984b11e982e7ae4c8",
+    "sha256": "9bc27a6841957ed3892adf79f7fbed8c17230822a04265d4a2a4cd18ea509c10",
+    "bundleSha256": "9bcb3c6041e64d38a96de03bea74f438b31f681e258160846f5b3b284c1f2b0b",
     "id": "com.spacedatanetwork.sdn-ap-propagator",
-    "version": "0.7.27",
+    "version": "0.7.34",
     "source": "propagator/sdn-ap of the Space Data Network modules, at modulesCommit",
-    "modulesCommit": "438c4f43ac848156d02cd2a0ba39648333ebbd74",
+    "modulesCommit": "8cda50a514723e51a28d53d57fd12058b32935ee",
     "target": "wasm32-wasip1-threads, run single-threaded"
   },
   "sds": { "version": "1.276.0", "standards": ["OCM", "PCF", "PIV", "OEM"] },
