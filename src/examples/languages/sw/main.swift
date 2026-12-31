@@ -16,8 +16,8 @@ import CryptoKit
 import FlatBuffers
 import Foundation
 
-// SDN-AP 0.7.34, the loadable module (its signed file, the dist of the modules repository, is SHA-256 9bcb3c6041e64d38a96de03bea74f438b31f681e258160846f5b3b284c1f2b0b).
-let moduleSHA256 = "9bc27a6841957ed3892adf79f7fbed8c17230822a04265d4a2a4cd18ea509c10"
+// SDN-AP 0.7.37, the loadable module (its signed file, the dist of the modules repository, is SHA-256 b00f089304320596b111c6944392123e15e44991a59290ce85fffd9dc65c38d6).
+let moduleSHA256 = "f9622cfea2db7e65468c90110d4f79bdefdbe20f438df499b9f97d7fb4bd9c4d"
 let arguments = CommandLine.arguments
 let wasmPath = arguments.count > 1 ? arguments[1] : "../module/sdn-ap.wasm"
 let outDir = arguments.count > 2 ? arguments[2] : "../out"
