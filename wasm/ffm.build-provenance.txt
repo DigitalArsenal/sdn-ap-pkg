@@ -5,7 +5,7 @@ sha256 142a8d8611d0ec62625787f1a25360850bef55f5617db60b5a2b74b347b723b8
 canonical-sha256 60d5a09e5ee09acc3e19d505dbc4c54a394d0f23f8ff6b213763ddfa58be2b52
 bytes 3052622
 modules.repo space-data-network-modules
-modules.commit 6c1200a93f647cf21765b85fc937761bab5c29dd
+modules.commit a80164b5430546b635f0990947c718c589d17267
 modules.dist propagator/ffm/dist/isomorphic/module.wasm
 modules.distLastChangedIn 9b9ec64ff4742aab7fdf7f02a6b1d148c2308d46
 modules.catalogConfiguration propagator/ffm/catalog-configuration.mjs
