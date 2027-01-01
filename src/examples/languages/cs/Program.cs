@@ -20,8 +20,8 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Google.FlatBuffers;
 
-// SDN-AP 0.7.37, the loadable module (its signed file, the dist of the modules repository, is SHA-256 b00f089304320596b111c6944392123e15e44991a59290ce85fffd9dc65c38d6).
-const string ModuleSha256 = "f9622cfea2db7e65468c90110d4f79bdefdbe20f438df499b9f97d7fb4bd9c4d";
+// SDN-AP 0.7.38, the loadable module (its signed file, the dist of the modules repository, is SHA-256 a96bfd8082f6da6afb72c36f7334654e65be0b028bfe981fa44e69d16a2aed34).
+const string ModuleSha256 = "078d0438fc8b6a1282c3fd44c96177a87a40db7a4f4d232cf71ef15a2f86eb94";
 string wasmPath = args.Length > 0 ? args[0] : "../module/sdn-ap.wasm";
 string outDir = args.Length > 1 ? args[1] : "../out";
 
